@@ -86,6 +86,28 @@ class MeshCollisionFitterTest {
                 JsonParser.parseString("{\"surprise\":true}").getAsJsonObject()));
     }
 
+    @Test void meshModeExportsTransformedSubmeshesAndMaterialKeysSeparatelyFromPlayerCubes() {
+        var scene = new AssimpModelLoader().loadModelFromMemory("collision.obj", CUBE.getBytes(StandardCharsets.UTF_8),
+                ModelImportMode.DYNAMIC);
+        scene.getRootNode().getTransformation().translate(2, 3, 4);
+        var definition = definition("{\"physicsMode\":\"mesh\",\"materialRules\":["
+                + "{\"mesh\":\"cube\",\"node\":\"cube\",\"surface\":\"phyworks:steel\"}]}");
+        assertEquals(MeshCollisionDefinition.PhysicsMode.MESH, definition.physicsMode());
+        assertEquals("phyworks:steel", definition.surface("cube", "cube", "anything"));
+        assertEquals("default", definition.surface("other", "cube", "anything"));
+        var cubes = MeshCollisionFitter.fit(scene, definition);
+        var meshes = MeshCollisionFitter.physicsMeshes(scene, definition);
+        assertFalse(cubes.boxes().isEmpty());
+        assertEquals(1, meshes.size());
+        assertEquals("cube", meshes.get(0).mesh());
+        assertEquals("cube", meshes.get(0).node());
+        assertEquals("phyworks:steel", meshes.get(0).surface());
+        assertEquals(12, meshes.get(0).triangleCount());
+        assertEquals(2f, meshes.get(0).vertices()[0], 1e-5f);
+        assertEquals(3f, meshes.get(0).vertices()[1], 1e-5f);
+        assertNotEquals(MeshCollisionDefinition.defaults().canonical(), definition.canonical());
+    }
+
     @Test void sphereIsFilledWithEqualCubesAndRetainsItsSteppedRoundOutline() {
         var scene = scene(sphere());
         var coarse = MeshCollisionFitter.fit(scene, definition("{\"cubeSize\":0.25}"));

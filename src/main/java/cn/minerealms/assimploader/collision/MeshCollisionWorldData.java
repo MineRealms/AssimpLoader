@@ -37,6 +37,7 @@ public final class MeshCollisionWorldData extends SavedData {
     private static final int MAX_WORLD_BOXES = MeshCollisionBoxes.MAX_SNAPSHOT_BOXES;
     private static final int MAX_DEPENDENCIES = 256;
     private static final long MAX_RESOURCE_BYTES = 64L * 1024 * 1024;
+    private static final long MAX_PHYSICS_BYTES = 128L * 1024 * 1024;
 
     private final Map<ResourceLocation, Entry> entries = new LinkedHashMap<>();
     private UUID session = UUID.randomUUID();
@@ -86,7 +87,11 @@ public final class MeshCollisionWorldData extends SavedData {
                     CompoundTag dep = (CompoundTag) depItem;
                     dependencies.put(ResourceLocations.parse(dep.getString("path")), dep.getString("hash"));
                 }
-                data.entries.put(id, new Entry(tag.getString("fingerprint"), tag.getString("definition"), Map.copyOf(dependencies), fit));
+                MeshCollisionDefinition.PhysicsMode mode = tag.contains("physicsMode")
+                        ? MeshCollisionDefinition.PhysicsMode.valueOf(tag.getString("physicsMode"))
+                        : MeshCollisionDefinition.PhysicsMode.CUBE;
+                data.entries.put(id, new Entry(tag.getString("fingerprint"), tag.getString("definition"),
+                        Map.copyOf(dependencies), fit, mode, List.of()));
             } catch (RuntimeException invalid) {
                 LOGGER.warn("[ASSIMPLOADER][COLLISION] Discarding corrupt cached profile; it will be regenerated at startup", invalid);
             }
@@ -132,17 +137,20 @@ public final class MeshCollisionWorldData extends SavedData {
         int reused = 0, fitted = 0, failed = 0;
         long start = System.nanoTime();
         int totalBoxes = 0;
+        long totalPhysicsBytes = 0;
         for (var item : enabled.stream().limit(MAX_PROFILES).toList()) {
             ResourceLocation id = item.getKey();
             MeshCollisionProfile profile = item.getValue();
             Entry old = entries.get(id);
             try {
                 String definition = profile.canonical();
-                if (old != null && old.definition.equals(definition) && old.dependenciesMatch(manager)) {
+                boolean unchanged = old != null && old.definition.equals(definition) && old.dependenciesMatch(manager);
+                if (unchanged && profile.definition().physicsMode() == MeshCollisionDefinition.PhysicsMode.CUBE) {
                     if (totalBoxes + old.boxes.boxes().size() > MAX_WORLD_BOXES)
                         throw new IllegalArgumentException("World mesh collision snapshot exceeds " + MAX_WORLD_BOXES + " boxes");
                     next.put(id, old);
                     totalBoxes += old.boxes.boxes().size();
+                    totalPhysicsBytes += old.physicsBytes();
                     reused++;
                     continue;
                 }
@@ -163,21 +171,31 @@ public final class MeshCollisionWorldData extends SavedData {
                     hashes.put(dependency, sha256(value));
                     return value;
                 }, ModelImportMode.DYNAMIC);
-                MeshCollisionBoxes boxes = MeshCollisionFitter.fit(scene, profile.definition());
+                List<MeshCollisionPhysicsMesh> physicsMeshes = profile.definition().physicsMode() == MeshCollisionDefinition.PhysicsMode.MESH
+                        ? MeshCollisionFitter.physicsMeshes(scene, profile.definition()) : List.of();
+                long physicsBytes = physicsMeshes.stream().mapToLong(mesh ->
+                        12L * (mesh.vertexCount() + mesh.triangleCount())).sum();
+                if (totalPhysicsBytes + physicsBytes > MAX_PHYSICS_BYTES)
+                    throw new IllegalArgumentException("World physics mesh byte budget exceeded");
+                MeshCollisionBoxes boxes = unchanged ? old.boxes : MeshCollisionFitter.fit(scene, profile.definition());
                 if (totalBoxes + boxes.boxes().size() > MAX_WORLD_BOXES)
                     throw new IllegalArgumentException("World mesh collision snapshot exceeds " + MAX_WORLD_BOXES + " boxes");
                 String fingerprint = fingerprint(definition, hashes);
-                next.put(id, new Entry(fingerprint, definition, Map.copyOf(hashes), boxes));
+                next.put(id, new Entry(fingerprint, definition, Map.copyOf(hashes), boxes,
+                        profile.definition().physicsMode(), physicsMeshes));
                 totalBoxes += boxes.boxes().size();
+                totalPhysicsBytes += physicsBytes;
                 fitted++;
                 LOGGER.info("[ASSIMPLOADER][COLLISION] Fitted {}: {} meshes, {} vertices, {}/{} occupied/grid cells, {} boxes, cubeSize={}, meshRules={}, mergeBoxes={}",
                         id, boxes.sampledMeshes(), boxes.sampledVertices(), boxes.occupiedVoxels(), boxes.sampledGridCells(),
                         boxes.boxes().size(), profile.definition().cubeSize(), profile.definition().meshRules().size(), profile.definition().mergeBoxes());
             } catch (Exception | LinkageError failure) {
                 failed++;
-                if (old != null && totalBoxes + old.boxes.boxes().size() <= MAX_WORLD_BOXES) {
+                if (old != null && totalBoxes + old.boxes.boxes().size() <= MAX_WORLD_BOXES
+                        && totalPhysicsBytes + old.physicsBytes() <= MAX_PHYSICS_BYTES) {
                     next.put(id, old);
                     totalBoxes += old.boxes.boxes().size();
+                    totalPhysicsBytes += old.physicsBytes();
                 }
                 LOGGER.error("[ASSIMPLOADER][COLLISION] Failed to build {}; retaining previous cached boxes when available", id, failure);
             }
@@ -226,6 +244,11 @@ public final class MeshCollisionWorldData extends SavedData {
 
     public UUID session() { return session; }
     public MeshCollisionBoxes get(ResourceLocation id) { Entry value = entries.get(id); return value == null ? null : value.boxes; }
+    public MeshCollisionAsset asset(ResourceLocation id) {
+        Entry value = entries.get(id);
+        return value == null ? null : new MeshCollisionAsset(session, id, value.fingerprint, value.physicsMode,
+                value.boxes, value.physicsMeshes);
+    }
 
     public CompoundTag saveData(CompoundTag root) {
         root.putInt("version", DATA_VERSION);
@@ -236,6 +259,7 @@ public final class MeshCollisionWorldData extends SavedData {
             tag.putString("id", id.toString());
             tag.putString("fingerprint", entry.fingerprint);
             tag.putString("definition", entry.definition);
+            tag.putString("physicsMode", entry.physicsMode.name());
             tag.putInt("meshes", entry.boxes.sampledMeshes());
             tag.putInt("vertices", entry.boxes.sampledVertices());
             tag.putInt("voxels", entry.boxes.occupiedVoxels());
@@ -274,7 +298,12 @@ public final class MeshCollisionWorldData extends SavedData {
     }
     *///?}
 
-    private record Entry(String fingerprint, String definition, Map<ResourceLocation, String> dependencies, MeshCollisionBoxes boxes) {
+    private record Entry(String fingerprint, String definition, Map<ResourceLocation, String> dependencies,
+                         MeshCollisionBoxes boxes, MeshCollisionDefinition.PhysicsMode physicsMode,
+                         List<MeshCollisionPhysicsMesh> physicsMeshes) {
+        long physicsBytes() {
+            return physicsMeshes.stream().mapToLong(mesh -> 12L * (mesh.vertexCount() + mesh.triangleCount())).sum();
+        }
         boolean dependenciesMatch(ResourceManager manager) {
             try {
                 for (var dependency : dependencies.entrySet())

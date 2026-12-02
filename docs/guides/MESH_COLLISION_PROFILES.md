@@ -87,6 +87,71 @@ independent of client textures and mesh import caches. The showcase adapter
 uses that snapshot on both client and server to return a cached Minecraft
 VoxelShape. Client resources cannot author or override multiplayer collision.
 
+## Optional PhyWorks Modes
+
+Each profile may set `physicsMode` to `CUBE` (the default) or `MESH`. Both modes
+still generate the same fitted cubes for Minecraft player collision. The mode
+selects the geometry offered to an optional server physics adapter:
+
+| Mode | Native geometry | Surface assignment |
+|---|---|---|
+| CUBE | Compound static body made from the cached cube union | Default body contact material |
+| MESH | Original selected static triangle submeshes | Per mesh/node/source-material rule |
+
+For example, add these fields to a profile:
+
+```json
+{
+  "physicsMode": "MESH",
+  "materialRules": [
+    { "mesh": "Glass_*", "surface": "phyworks:glass" },
+    { "mesh": "Plate_*", "surface": "phyworks:steel" },
+    { "sourceMaterial": "Wood*", "surface": "phyworks:wood" }
+  ]
+}
+```
+
+All specified selectors on a material rule must match. Missing selectors default
+to `*`; matching is case-sensitive and the last matching rule wins. Each entry
+requires `surface`, a resource-style key or `default`. These are adapter-neutral
+keys: AssimpLoader does not depend on PhyWorks or interpret their physical
+parameters. Excluded meshes never reach the cube fitter or mesh exporter.
+`cubeSize`, `meshRules`, `fill`, and `mergeBoxes` only affect fitted cubes;
+they do not simplify or fill the triangle geometry in MESH mode.
+
+`MeshCollisionWorldData.asset(profile)` exposes an immutable session asset with
+player boxes and, in MESH mode, original submeshes, baked node transforms, source
+material names, and surface keys. Triangle data is retained once per profile in
+server memory. Persisted boxes are reused when inputs match; triangle data is
+loaded again at server startup and is not copied into every chunk or sent to
+clients. Mesh budgets are 2 million triangles per profile and 128 MiB of source
+vertex/index arrays per world snapshot, in addition to the existing fit limits.
+Missing/invalid sources can retain old player cubes; the physics adapter rejects
+a MESH asset without triangles and logs the reason.
+
+The bundled PhyWorks adapter only creates static mesh bodies. Animated scenes
+and skinned selected meshes are rejected. Exact triangle geometry does not
+automatically provide dynamic concave bodies, material penetration, holes,
+fracture, or Unity component conversion.
+
+Host block entities register their loaded instances on the server thread:
+
+```java
+UUID token = MeshCollisionInstanceRegistry.register(level, blockPos, profileId);
+// On removal/chunk unload, using the token returned by this registration:
+MeshCollisionInstanceRegistry.unregister(level, blockPos, token);
+```
+
+The PhyWorks block adapter uses `(blockX + .5, blockY, blockZ + .5)` as its local
+origin, matching Showcase. Its instance registry has no per-instance rotation
+or scale yet. Other hosts can consume the session asset and create bodies with
+their own transform through the PhyWorks Java API. The library registry holds no
+native pointers. Stale removal tokens cannot unregister newer instances.
+
+Mode and surface rules follow the same frozen session boundary as player cubes.
+They can be supplied by JSON, Java, or `AssimpCollision.register` in KubeJS.
+Neither resource reload nor chunk unload/reload changes an active profile.
+
 ## KubeJS
 
 AssimpLoader binds AssimpCollision in server_scripts. Registering an override

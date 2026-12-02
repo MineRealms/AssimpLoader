@@ -14,6 +14,19 @@ import java.util.regex.Pattern;
 /** Bounded, data-driven selection and voxel settings for fitting a model's mesh into boxes. */
 public final class MeshCollisionDefinition {
     public enum Fill { SURFACE, SOLID }
+    public enum PhysicsMode { CUBE, MESH }
+
+    /** Last matching rule assigns a surface key consumed by an optional physics engine. */
+    public record MaterialRule(String mesh, String node, String sourceMaterial, String surface) {
+        public MaterialRule {
+            patterns(List.of(mesh), "material rule mesh");
+            patterns(List.of(node), "material rule node");
+            patterns(List.of(sourceMaterial), "material rule source material");
+            if (surface == null || !(surface.equals("default")
+                    || surface.length() <= 128 && surface.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")))
+                throw new IllegalArgumentException("surface must be a lowercase resource-style key");
+        }
+    }
 
     /** Ordered per-mesh grid overrides; the last matching rule wins. */
     public record MeshRule(String mesh, String node, float cubeSize) {
@@ -35,6 +48,9 @@ public final class MeshCollisionDefinition {
     private final boolean mergeBoxes;
     private final List<MeshRule> meshRules;
     private final List<CompiledRule> compiledRules;
+    private final PhysicsMode physicsMode;
+    private final List<MaterialRule> materialRules;
+    private final List<CompiledMaterialRule> compiledMaterialRules;
 
     public MeshCollisionDefinition(List<String> includeMeshes, List<String> excludeMeshes,
                                    List<String> includeNodes, List<String> excludeNodes,
@@ -47,6 +63,15 @@ public final class MeshCollisionDefinition {
                                    List<String> includeNodes, List<String> excludeNodes,
                                    float cubeSize, int maxBoxes, int maxVertices, int maxVoxels, Fill fill,
                                    List<MeshRule> meshRules, boolean mergeBoxes) {
+        this(includeMeshes, excludeMeshes, includeNodes, excludeNodes, cubeSize, maxBoxes, maxVertices, maxVoxels,
+                fill, meshRules, mergeBoxes, PhysicsMode.CUBE, List.of());
+    }
+
+    public MeshCollisionDefinition(List<String> includeMeshes, List<String> excludeMeshes,
+                                   List<String> includeNodes, List<String> excludeNodes,
+                                   float cubeSize, int maxBoxes, int maxVertices, int maxVoxels, Fill fill,
+                                   List<MeshRule> meshRules, boolean mergeBoxes,
+                                   PhysicsMode physicsMode, List<MaterialRule> materialRules) {
         this.includeMeshes = patterns(includeMeshes, "mesh include");
         this.excludeMeshes = patterns(excludeMeshes, "mesh exclude");
         this.includeNodes = patterns(includeNodes, "node include");
@@ -67,6 +92,14 @@ public final class MeshCollisionDefinition {
                 patterns(List.of(rule.mesh()), "rule mesh").get(0),
                 patterns(List.of(rule.node()), "rule node").get(0), rule.cubeSize())).toList();
         this.mergeBoxes = mergeBoxes;
+        this.physicsMode = Objects.requireNonNull(physicsMode, "physicsMode");
+        this.materialRules = List.copyOf(materialRules);
+        if (materialRules.size() > MAX_PATTERNS) throw new IllegalArgumentException("Too many materialRules");
+        this.compiledMaterialRules = materialRules.stream().map(rule -> new CompiledMaterialRule(
+                patterns(List.of(rule.mesh()), "material rule mesh").get(0),
+                patterns(List.of(rule.node()), "material rule node").get(0),
+                patterns(List.of(rule.sourceMaterial()), "material rule source material").get(0),
+                rule.surface())).toList();
     }
 
     private static void validateCubeSize(float size) {
@@ -83,7 +116,8 @@ public final class MeshCollisionDefinition {
         Objects.requireNonNull(json, "json");
         for (String key : json.keySet()) {
             if (!List.of("version", "meshIncludes", "meshExcludes", "nodeIncludes", "nodeExcludes",
-                    "resolution", "cubeSize", "meshRules", "mergeBoxes", "maxBoxes", "maxVertices", "maxVoxels", "fill").contains(key))
+                    "resolution", "cubeSize", "meshRules", "mergeBoxes", "maxBoxes", "maxVertices", "maxVoxels",
+                    "fill", "physicsMode", "materialRules").contains(key))
                 throw new IllegalArgumentException("Unknown mesh collision field: " + key);
         }
         if (integer(json, "version", 1) != 1)
@@ -92,11 +126,13 @@ public final class MeshCollisionDefinition {
         if (json.has("resolution") && json.has("cubeSize"))
             throw new IllegalArgumentException("Use cubeSize or its legacy alias resolution, not both");
         String fill = json.has("fill") ? json.get("fill").getAsString().toUpperCase(Locale.ROOT) : defaults.fill.name();
+        String physicsMode = string(json, "physicsMode", "CUBE").toUpperCase(Locale.ROOT);
         return new MeshCollisionDefinition(strings(json, "meshIncludes"), strings(json, "meshExcludes"),
                 strings(json, "nodeIncludes"), strings(json, "nodeExcludes"),
                 number(json, json.has("cubeSize") ? "cubeSize" : "resolution", defaults.resolution), integer(json, "maxBoxes", defaults.maxBoxes),
                 integer(json, "maxVertices", defaults.maxVertices), integer(json, "maxVoxels", defaults.maxVoxels),
-                Fill.valueOf(fill), rules(json), bool(json, "mergeBoxes", false));
+                Fill.valueOf(fill), rules(json), bool(json, "mergeBoxes", false),
+                PhysicsMode.valueOf(physicsMode), materialRules(json));
     }
 
     private static List<MeshRule> rules(JsonObject json) {
@@ -115,6 +151,24 @@ public final class MeshCollisionDefinition {
             rules.add(new MeshRule(string(rule, "mesh", "*"), string(rule, "node", "*"), number(rule, "cubeSize", .125f)));
         }
         return rules;
+    }
+
+    private static List<MaterialRule> materialRules(JsonObject json) {
+        if (!json.has("materialRules")) return List.of();
+        if (!json.get("materialRules").isJsonArray()) throw new IllegalArgumentException("materialRules must be an array");
+        JsonArray array = json.getAsJsonArray("materialRules");
+        if (array.size() > MAX_PATTERNS) throw new IllegalArgumentException("Too many materialRules");
+        java.util.ArrayList<MaterialRule> rules = new java.util.ArrayList<>(array.size());
+        for (JsonElement element : array) {
+            if (!element.isJsonObject()) throw new IllegalArgumentException("materialRules entries must be objects");
+            JsonObject rule = element.getAsJsonObject();
+            for (String key : rule.keySet()) if (!List.of("mesh", "node", "sourceMaterial", "surface").contains(key))
+                throw new IllegalArgumentException("Unknown materialRules field: " + key);
+            if (!rule.has("surface")) throw new IllegalArgumentException("materialRules require surface");
+            rules.add(new MaterialRule(string(rule, "mesh", "*"), string(rule, "node", "*"),
+                    string(rule, "sourceMaterial", "*"), string(rule, "surface", "default")));
+        }
+        return List.copyOf(rules);
     }
 
     private static String string(JsonObject json, String key, String fallback) {
@@ -208,6 +262,18 @@ public final class MeshCollisionDefinition {
     }
     public List<MeshRule> meshRules() { return meshRules; }
     public boolean mergeBoxes() { return mergeBoxes; }
+    public PhysicsMode physicsMode() { return physicsMode; }
+    public List<MaterialRule> materialRules() { return materialRules; }
+    public String surface(String mesh, String node, String sourceMaterial) {
+        for (int i = compiledMaterialRules.size() - 1; i >= 0; i--) {
+            var rule = compiledMaterialRules.get(i);
+            if (rule.mesh.matcher(mesh == null ? "" : mesh).matches()
+                    && rule.node.matcher(node == null ? "" : node).matches()
+                    && rule.sourceMaterial.matcher(sourceMaterial == null ? "" : sourceMaterial).matches())
+                return rule.surface;
+        }
+        return "default";
+    }
     public int maxBoxes() { return maxBoxes; }
     public int maxVertices() { return maxVertices; }
     public int maxVoxels() { return maxVoxels; }
@@ -221,6 +287,7 @@ public final class MeshCollisionDefinition {
         json.addProperty("maxVertices", maxVertices); json.addProperty("maxVoxels", maxVoxels);
         json.addProperty("fill", fill.name());
         json.addProperty("mergeBoxes", mergeBoxes);
+        json.addProperty("physicsMode", physicsMode.name());
         JsonArray rules = new JsonArray();
         for (MeshRule rule : meshRules) {
             JsonObject entry = new JsonObject();
@@ -228,6 +295,14 @@ public final class MeshCollisionDefinition {
             entry.addProperty("cubeSize", rule.cubeSize()); rules.add(entry);
         }
         json.add("meshRules", rules);
+        JsonArray materials = new JsonArray();
+        for (MaterialRule rule : materialRules) {
+            JsonObject entry = new JsonObject();
+            entry.addProperty("mesh", rule.mesh()); entry.addProperty("node", rule.node());
+            entry.addProperty("sourceMaterial", rule.sourceMaterial()); entry.addProperty("surface", rule.surface());
+            materials.add(entry);
+        }
+        json.add("materialRules", materials);
         return json.toString();
     }
 
@@ -238,4 +313,5 @@ public final class MeshCollisionDefinition {
     }
 
     private record CompiledRule(Pattern mesh, Pattern node, float cubeSize) {}
+    private record CompiledMaterialRule(Pattern mesh, Pattern node, Pattern sourceMaterial, String surface) {}
 }

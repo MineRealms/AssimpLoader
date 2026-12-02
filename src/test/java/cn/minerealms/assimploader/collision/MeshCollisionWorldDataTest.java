@@ -27,6 +27,30 @@ class MeshCollisionWorldDataTest {
     private static final ResourceLocation JSON = ResourceLocations.of("test", "assimp_mesh_collisions/cube.json");
     private static final MeshCollisionProfile PROFILE = new MeshCollisionProfile(ID, MODEL, MeshCollisionDefinition.defaults());
 
+    @Test void physicsModeAndMeshMaterialsOnlyChangeWhenWorldSessionRestarts() {
+        var resources = new Resources();
+        resources.put(MODEL, MeshCollisionFitterTest.CUBE);
+        var cube = new MeshCollisionWorldData();
+        cube.start(resources, Map.of(ID, PROFILE), Map.of());
+        assertEquals(MeshCollisionDefinition.PhysicsMode.CUBE, cube.asset(ID).physicsMode());
+        assertTrue(cube.asset(ID).physicsMeshes().isEmpty());
+        var meshProfile = MeshCollisionProfile.fromJson(ID, MODEL,
+                "{\"physicsMode\":\"MESH\",\"materialRules\":[{\"mesh\":\"cube\",\"surface\":\"phyworks:steel\"}]}");
+        cube.start(resources, Map.of(ID, meshProfile), Map.of());
+        assertEquals(MeshCollisionDefinition.PhysicsMode.CUBE, cube.asset(ID).physicsMode());
+        var mesh = MeshCollisionWorldData.load(cube.saveData(new CompoundTag()));
+        mesh.start(resources, Map.of(ID, meshProfile), Map.of());
+        assertEquals(MeshCollisionDefinition.PhysicsMode.MESH, mesh.asset(ID).physicsMode());
+        assertEquals(1, mesh.asset(ID).physicsMeshes().size());
+        assertEquals("phyworks:steel", mesh.asset(ID).physicsMeshes().get(0).surface());
+        assertFalse(mesh.asset(ID).playerBoxes().boxes().isEmpty());
+        var persisted = MeshCollisionWorldData.load(mesh.saveData(new CompoundTag()));
+        var cachedBoxes = persisted.get(ID);
+        persisted.start(resources, Map.of(ID, meshProfile), Map.of());
+        assertSame(cachedBoxes, persisted.asset(ID).playerBoxes());
+        assertFalse(persisted.asset(ID).physicsMeshes().isEmpty());
+    }
+
     @Test void liveSnapshotIsFrozenAndChangedGeometryOnlyRebuildsAfterRestart() {
         var resources = new Resources();
         resources.put(MODEL, MeshCollisionFitterTest.CUBE);

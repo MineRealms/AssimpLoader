@@ -14,6 +14,14 @@ AssimpLoader owns the reusable mesh sampling, fitting, cache, and query APIs.
 AssimpShowcase is a separate example mod. It demonstrates how Java code consumes
 the library API and connects fitted boxes to Minecraft collision shapes.
 
+Profiles also offer an optional `physicsMode`: CUBE exposes fitted boxes to a
+physics engine; MESH retains selected original static submeshes and per-part
+surface keys. Player collision uses fitted boxes in both modes. AssimpLoader
+provides immutable geometry and a loaded-instance registry without depending on
+PhyWorks. Its optional PhyWorks adapter owns native bodies, material response,
+and cooking caches. See the guide for material selectors, budgets, and static
+mesh limits. This does not add ballistic damage or dynamic mesh fracture.
+
 Collision profiles select mesh parts by name and/or scene node. Include patterns
 restrict sampling when present; exclude patterns always win. A profile can come
 from a data pack JSON resource, Java registration, or KubeJS server scripts.

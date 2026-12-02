@@ -2,7 +2,9 @@ package cn.minerealms.assimploader.collision.network;
 
 import cn.minerealms.assimploader.collision.MeshCollisionWorldData;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -27,6 +29,12 @@ public final class MeshCollisionServerEvents {
     public static void serverStopped(ServerStoppedEvent event) {
         // KubeJS can create more binding scopes after script execution; those must not erase registrations.
         cn.minerealms.assimploader.collision.MeshCollisionRegistry.clearKubeJS();
+    }
+
+    @SubscribeEvent
+    public static void levelUnloaded(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level)
+            cn.minerealms.assimploader.collision.MeshCollisionInstanceRegistry.clear(level);
     }
 
     private MeshCollisionServerEvents() {}

@@ -3,6 +3,7 @@ package cn.minerealms.assimploader.collision;
 import cn.minerealms.assimploader.model.AssimpMesh;
 import cn.minerealms.assimploader.model.AssimpNode;
 import cn.minerealms.assimploader.model.AssimpScene;
+import cn.minerealms.assimploader.util.CoordinateSystemConverter;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
@@ -18,15 +19,8 @@ public final class MeshCollisionFitter {
 
     public static MeshCollisionBoxes fit(AssimpScene scene, MeshCollisionDefinition definition) {
         if (scene == null || definition == null) throw new IllegalArgumentException("scene and definition are required");
-        List<Part> parts = new ArrayList<>();
+        List<Part> parts = collectParts(scene, definition);
         int vertexCount = 0;
-        if (scene.isDynamic() && scene.getRootNode() != null) {
-            collect(scene.getRootNode(), new Matrix4f(), scene, definition, parts, 0);
-        } else {
-            for (AssimpMesh mesh : scene.getMeshes()) if (definition.includes(scene, mesh))
-                parts.add(new Part(mesh, new Matrix4f(), definition.cubeSize(mesh.getName(), scene.getNodeNameForMesh(mesh))));
-        }
-        if (parts.size() > 4096) throw new IllegalArgumentException("Mesh collision part budget exceeded");
         for (Part part : parts) {
             if (part.mesh.hasBones()) throw new IllegalArgumentException("Mesh collision bind-pose fitting does not support skinned mesh: " + part.mesh.getName());
             int count = part.mesh.getVertexCount();
@@ -58,6 +52,62 @@ public final class MeshCollisionFitter {
             nx = Math.max(nx, fit.nx); ny = Math.max(ny, fit.ny); nz = Math.max(nz, fit.nz);
         }
         return new MeshCollisionBoxes(boxes, parts.size(), vertexCount, occupied, nx, ny, nz, budget.gridCells);
+    }
+
+    /** Exports selected submeshes with node transforms and per-part surface keys. */
+    public static List<MeshCollisionPhysicsMesh> physicsMeshes(AssimpScene scene, MeshCollisionDefinition definition) {
+        if (scene == null || definition == null) throw new IllegalArgumentException("scene and definition are required");
+        if (scene.hasAnimations())
+            throw new IllegalArgumentException("Static PhysX triangle meshes do not support animated scenes");
+        List<Part> parts = collectParts(scene, definition);
+        List<MeshCollisionPhysicsMesh> result = new ArrayList<>(parts.size());
+        int vertexCount = 0;
+        long triangleCount = 0;
+        for (Part part : parts) {
+            if (part.mesh.hasBones())
+                throw new IllegalArgumentException("Static physics meshes do not support skinned mesh: " + part.mesh.getName());
+            int count = part.mesh.getVertexCount();
+            if (count < 3) continue;
+            vertexCount = Math.addExact(vertexCount, count);
+            if (vertexCount > definition.maxVertices())
+                throw new IllegalArgumentException("Physics mesh vertex budget exceeded: " + vertexCount);
+            float[] vertices = transformed(part.mesh.getVertices(), part.transform);
+            int[] indices = part.mesh.getIndices();
+            triangleCount += indices.length / 3;
+            if (indices.length < 3 || indices.length % 3 != 0 || indices.length > 18_000_000)
+                throw new IllegalArgumentException("Invalid or excessive physics triangles: " + part.mesh.getName());
+            if (triangleCount > 2_000_000) throw new IllegalArgumentException("Physics mesh triangle budget exceeded");
+            String node = part.node;
+            int materialIndex = part.mesh.getMaterialIndex();
+            String sourceMaterial = materialIndex >= 0 && materialIndex < scene.getMaterials().size()
+                    ? scene.getMaterials().get(materialIndex).getName() : "default";
+            // PhysX uses geometric triangle winding; coordinate reflections must preserve the outside surface.
+            float basisDeterminant = CoordinateSystemConverter.getConversionMatrix(part.mesh.getSourceCoordinateSystem(),
+                    CoordinateSystemConverter.CoordinateSystem.MINECRAFT_LEFT_HANDED).determinant3x3();
+            if (basisDeterminant * part.transform.determinant3x3() < 0) {
+                indices = indices.clone();
+                for (int i = 0; i < indices.length; i += 3) {
+                    int second = indices[i + 1]; indices[i + 1] = indices[i + 2]; indices[i + 2] = second;
+                }
+            }
+            result.add(new MeshCollisionPhysicsMesh(part.mesh.getName(), node == null ? "" : node, sourceMaterial,
+                    definition.surface(part.mesh.getName(), node, sourceMaterial), vertices, indices));
+        }
+        if (result.isEmpty()) throw new IllegalArgumentException("No indexed triangle meshes selected for physics");
+        return List.copyOf(result);
+    }
+
+    private static List<Part> collectParts(AssimpScene scene, MeshCollisionDefinition definition) {
+        List<Part> parts = new ArrayList<>();
+        if (scene.isDynamic() && scene.getRootNode() != null) {
+            collect(scene.getRootNode(), new Matrix4f(), scene, definition, parts, 0);
+        } else {
+            for (AssimpMesh mesh : scene.getMeshes()) if (definition.includes(scene, mesh))
+                parts.add(new Part(mesh, new Matrix4f(), definition.cubeSize(mesh.getName(), scene.getNodeNameForMesh(mesh)),
+                        scene.getNodeNameForMesh(mesh)));
+        }
+        if (parts.size() > 4096) throw new IllegalArgumentException("Mesh collision part budget exceeded");
+        return parts;
     }
 
     private static GridFit fitGrid(List<Part> parts, float resolution, MeshCollisionDefinition definition,
@@ -126,7 +176,7 @@ public final class MeshCollisionFitter {
             if (index >= 0 && index < scene.getMeshes().size()) {
                 AssimpMesh mesh = scene.getMeshes().get(index);
                 if (definition.includes(mesh.getName(), node.getName()))
-                    parts.add(new Part(mesh, transform, definition.cubeSize(mesh.getName(), node.getName())));
+                    parts.add(new Part(mesh, transform, definition.cubeSize(mesh.getName(), node.getName()), node.getName()));
             }
         }
         for (AssimpNode child : node.getChildren()) collect(child, transform, scene, definition, parts, depth + 1);
@@ -265,10 +315,11 @@ public final class MeshCollisionFitter {
         private final AssimpMesh mesh;
         private final Matrix4f transform;
         private final float cubeSize;
+        private final String node;
         private float[] vertices;
         private int[] indices;
-        private Part(AssimpMesh mesh, Matrix4f transform, float cubeSize) {
-            this.mesh = mesh; this.transform = transform; this.cubeSize = cubeSize;
+        private Part(AssimpMesh mesh, Matrix4f transform, float cubeSize, String node) {
+            this.mesh = mesh; this.transform = transform; this.cubeSize = cubeSize; this.node = node;
         }
     }
 
