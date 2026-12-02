@@ -5,6 +5,7 @@ import cn.minerealms.assimploader.model.AssimpNode;
 import cn.minerealms.assimploader.model.AssimpScene;
 import cn.minerealms.assimploader.util.CoordinateSystemConverter;
 import org.joml.Matrix4f;
+import org.joml.Matrix3f;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
@@ -91,10 +92,26 @@ public final class MeshCollisionFitter {
                 }
             }
             result.add(new MeshCollisionPhysicsMesh(part.mesh.getName(), node == null ? "" : node, sourceMaterial,
-                    definition.surface(part.mesh.getName(), node, sourceMaterial), vertices, indices));
+                    definition.surface(part.mesh.getName(), node, sourceMaterial), vertices, indices,
+                    transformedNormals(part.mesh.getNormals(), part.transform), part.mesh.getTexCoords(), part.mesh.getVertexColors()));
         }
         if (result.isEmpty()) throw new IllegalArgumentException("No indexed triangle meshes selected for physics");
         return List.copyOf(result);
+    }
+
+    private static float[] transformedNormals(float[] source, Matrix4f transform) {
+        if (source == null) return null;
+        if (Math.abs(transform.determinant3x3()) < 1e-12f)
+            throw new IllegalArgumentException("Physics mesh has a singular node transform");
+        Matrix3f matrix = new Matrix3f(transform).invert().transpose();
+        float[] result = new float[source.length];
+        Vector3f normal = new Vector3f();
+        for (int i = 0; i < source.length; i += 3) {
+            matrix.transform(normal.set(source[i], source[i + 1], source[i + 2]));
+            if (normal.lengthSquared() > 1e-20f) normal.normalize();
+            result[i] = normal.x; result[i + 1] = normal.y; result[i + 2] = normal.z;
+        }
+        return result;
     }
 
     private static List<Part> collectParts(AssimpScene scene, MeshCollisionDefinition definition) {

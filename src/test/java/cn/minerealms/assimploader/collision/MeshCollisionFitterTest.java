@@ -105,7 +105,20 @@ class MeshCollisionFitterTest {
         assertEquals(12, meshes.get(0).triangleCount());
         assertEquals(2f, meshes.get(0).vertices()[0], 1e-5f);
         assertEquals(3f, meshes.get(0).vertices()[1], 1e-5f);
+        assertEquals(meshes.get(0).vertexCount() * 3, meshes.get(0).normals().length);
+        assertTrue(meshes.get(0).byteSize() > 12L * (meshes.get(0).vertexCount() + meshes.get(0).triangleCount()));
         assertNotEquals(MeshCollisionDefinition.defaults().canonical(), definition.canonical());
+    }
+
+    @Test void exportedSurfaceAttributesAreOptionalValidatedAndDefensivelyCopied() {
+        float[] points = {0,0,0,1,0,0,0,1,0}, uv = {0,0,1,0,0,1};
+        var mesh = new MeshCollisionPhysicsMesh("m", "n", "source", "wood", points, new int[]{0,1,2}, null, uv, null);
+        uv[0]=99; points[0]=99;
+        assertEquals(0,mesh.vertices()[0]); assertEquals(0,mesh.texCoords()[0]);
+        var copy=mesh.texCoords();copy[0]=99;assertEquals(0,mesh.texCoords()[0]);
+        assertEquals(0,mesh.normals().length);
+        assertThrows(IllegalArgumentException.class,()->new MeshCollisionPhysicsMesh("m","n","s","w",
+                mesh.vertices(),mesh.triangles(),null,new float[]{Float.NaN,0,0,0,0,0},null));
     }
 
     @Test void sphereIsFilledWithEqualCubesAndRetainsItsSteppedRoundOutline() {

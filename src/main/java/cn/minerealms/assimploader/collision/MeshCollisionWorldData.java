@@ -173,8 +173,7 @@ public final class MeshCollisionWorldData extends SavedData {
                 }, ModelImportMode.DYNAMIC);
                 List<MeshCollisionPhysicsMesh> physicsMeshes = profile.definition().physicsMode() == MeshCollisionDefinition.PhysicsMode.MESH
                         ? MeshCollisionFitter.physicsMeshes(scene, profile.definition()) : List.of();
-                long physicsBytes = physicsMeshes.stream().mapToLong(mesh ->
-                        12L * (mesh.vertexCount() + mesh.triangleCount())).sum();
+                long physicsBytes = physicsMeshes.stream().mapToLong(MeshCollisionPhysicsMesh::byteSize).sum();
                 if (totalPhysicsBytes + physicsBytes > MAX_PHYSICS_BYTES)
                     throw new IllegalArgumentException("World physics mesh byte budget exceeded");
                 MeshCollisionBoxes boxes = unchanged ? old.boxes : MeshCollisionFitter.fit(scene, profile.definition());
@@ -302,7 +301,7 @@ public final class MeshCollisionWorldData extends SavedData {
                          MeshCollisionBoxes boxes, MeshCollisionDefinition.PhysicsMode physicsMode,
                          List<MeshCollisionPhysicsMesh> physicsMeshes) {
         long physicsBytes() {
-            return physicsMeshes.stream().mapToLong(mesh -> 12L * (mesh.vertexCount() + mesh.triangleCount())).sum();
+            return physicsMeshes.stream().mapToLong(MeshCollisionPhysicsMesh::byteSize).sum();
         }
         boolean dependenciesMatch(ResourceManager manager) {
             try {

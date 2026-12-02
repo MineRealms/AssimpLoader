@@ -10,9 +10,17 @@ public final class MeshCollisionPhysicsMesh {
     private final String surface;
     private final float[] vertices;
     private final int[] triangles;
+    private final float[] normals;
+    private final float[] texCoords;
+    private final float[] colors;
 
     public MeshCollisionPhysicsMesh(String mesh, String node, String sourceMaterial, String surface,
                                     float[] vertices, int[] triangles) {
+        this(mesh, node, sourceMaterial, surface, vertices, triangles, null, null, null);
+    }
+
+    public MeshCollisionPhysicsMesh(String mesh, String node, String sourceMaterial, String surface,
+                                    float[] vertices, int[] triangles, float[] normals, float[] texCoords, float[] colors) {
         this.mesh = bounded(mesh, "mesh");
         this.node = bounded(node, "node");
         this.sourceMaterial = bounded(sourceMaterial, "sourceMaterial");
@@ -32,6 +40,17 @@ public final class MeshCollisionPhysicsMesh {
         int vertexCount = this.vertices.length / 3;
         for (int index : this.triangles) if (index < 0 || index >= vertexCount)
             throw new IllegalArgumentException("Physics mesh contains an out-of-range triangle index");
+        this.normals = attribute(normals, vertexCount * 3, "normals");
+        this.texCoords = attribute(texCoords, vertexCount * 2, "texCoords");
+        this.colors = attribute(colors, vertexCount * 4, "colors");
+    }
+
+    private static float[] attribute(float[] values, int expected, String name) {
+        if (values == null || values.length == 0) return new float[0];
+        if (values.length != expected) throw new IllegalArgumentException("Invalid " + name + " length");
+        float[] copy = values.clone();
+        for (float value : copy) if (!Float.isFinite(value)) throw new IllegalArgumentException("Nonfinite " + name);
+        return copy;
     }
 
     private static String bounded(String value, String name) {
@@ -45,6 +64,10 @@ public final class MeshCollisionPhysicsMesh {
     public String surface() { return surface; }
     public float[] vertices() { return vertices.clone(); }
     public int[] triangles() { return triangles.clone(); }
+    public float[] normals() { return normals.clone(); }
+    public float[] texCoords() { return texCoords.clone(); }
+    public float[] colors() { return colors.clone(); }
+    public long byteSize() { return 4L * (vertices.length + triangles.length + normals.length + texCoords.length + colors.length); }
     public int vertexCount() { return vertices.length / 3; }
     public int triangleCount() { return triangles.length / 3; }
 }
