@@ -98,6 +98,11 @@ public final class ModelWorkbenchScreen extends Screen implements WorkbenchExten
     public ModelWorkbenchScreen(){super(Component.literal("Model Workbench"));}
     /** Legacy Nodes links now open the hierarchy within the asset editor. */
     public void showNodes(){commit();section=Section.NODES;scroll=0;if(minecraft!=null){refreshRows();rebuildWidgets();}}
+    public void showExtension(String owner, String panel) {
+        extensionPanel = "extension:" + owner + "/" + panel;
+        inspectorScroll = 0;
+        refreshExtension();
+    }
     @Override protected void init(){
         if(store==null){
             String configured=System.getProperty("assimploader.workbenchDirectory","");
@@ -332,7 +337,11 @@ public final class ModelWorkbenchScreen extends Screen implements WorkbenchExten
         if(session==null)return;
         if(!extensionPanel.isEmpty()){
             var panel=extensionPanels.stream().filter(p->extensionPanel.equals("extension:"+p.owner.id()+"/"+p.panel.id())).findFirst().orElse(null);
-            if(panel!=null){panel.panel.build(new ExtensionInspector(x,y,w));return;}
+            if(panel!=null){
+                try{panel.panel.build(new ExtensionInspector(x,y,w));}
+                catch(RuntimeException|LinkageError error){operationFailed(panel.owner.title()+" inspector",error);}
+                return;
+            }
             extensionPanel="";
         }
         if(selectedMaterial>=0){buildMaterial(x,y,w);return;}
@@ -381,11 +390,15 @@ public final class ModelWorkbenchScreen extends Screen implements WorkbenchExten
         return result;
     }
     private CompletableFuture<Void> prepareForAction(WorkbenchSession expected){
+        return prepareForAction(expected,false);
+    }
+    private CompletableFuture<Void> prepareForAction(WorkbenchSession expected,boolean export){
         if(expected==null||expected!=session||scene==null)return CompletableFuture.failedFuture(new IllegalStateException("This edit session no longer belongs to the workbench"));
         return awaitExtensions("Reading extension sources",()->{
             CompletableFuture<Void> prepared=CompletableFuture.completedFuture(null);
             var context=context();
             for(var extension:WorkbenchExtensions.available(context))prepared=prepared.thenCompose(ignored->extension.prepareAsync(context));
+            if(export)for(var extension:WorkbenchExtensions.available(context))prepared=prepared.thenCompose(ignored->extension.prepareExportAsync(context));
             return prepared;
         }).thenRun(this::prepareExtensions);
     }
@@ -421,14 +434,18 @@ public final class ModelWorkbenchScreen extends Screen implements WorkbenchExten
         @Override public void label(String text){labels.add(new Label(text,x,y));y+=23;}
         @Override public void text(String title,String value,Consumer<String> setter){textField(title,value,x,y+13,w,s->{try{setter.accept(s);status="";}catch(RuntimeException error){status=error.getMessage();}});y+=52;}
         @Override public void number(String title,float value,Consumer<Float> setter){numberField(title,value,x,y+13,w,setter);y+=52;}
-        @Override public void toggle(String title,java.util.function.BooleanSupplier value,Runnable action){addRenderableWidget(FlatUi.toggle(x,y,w,24,Component.literal(title),value,b->{commit();action.run();}));y+=32;}
-        @Override public void action(String title,Runnable action){addRenderableWidget(FlatUi.button(x,y,w,24,Component.literal(title),b->{commit();action.run();}));y+=32;}
+        @Override public void toggle(String title,java.util.function.BooleanSupplier value,Runnable action){addRenderableWidget(FlatUi.toggle(x,y,w,24,Component.literal(title),value,b->extensionAction(title,action)));y+=32;}
+        @Override public void action(String title,Runnable action){addRenderableWidget(FlatUi.button(x,y,w,24,Component.literal(title),b->extensionAction(title,action)));y+=32;}
         @Override public void select(String title,List<String> values,String selected,Consumer<String> setter){
             label(title);int yy=y;
-            addRenderableWidget(FlatUi.icon(x,yy,FlatUi.Icon.PREVIOUS,Component.literal("Previous "+title),b->{if(values.isEmpty())return;int index=values.indexOf(selected);setter.accept(values.get(index<0?values.size()-1:Math.floorMod(index-1,values.size())));refreshExtension();}));
+            addRenderableWidget(FlatUi.icon(x,yy,FlatUi.Icon.PREVIOUS,Component.literal("Previous "+title),b->extensionAction(title,()->{if(values.isEmpty())return;int index=values.indexOf(selected);setter.accept(values.get(index<0?values.size()-1:Math.floorMod(index-1,values.size())));refreshExtension();})));
             labels.add(new Label(FlatUi.clip(font,selected==null?"":selected,Math.max(1,w-64)),x+32,yy+9));
-            addRenderableWidget(FlatUi.icon(x+w-26,yy,FlatUi.Icon.NEXT,Component.literal("Next "+title),b->{if(values.isEmpty())return;setter.accept(values.get((values.indexOf(selected)+1)%values.size()));refreshExtension();}));y+=36;
+            addRenderableWidget(FlatUi.icon(x+w-26,yy,FlatUi.Icon.NEXT,Component.literal("Next "+title),b->extensionAction(title,()->{if(values.isEmpty())return;setter.accept(values.get((values.indexOf(selected)+1)%values.size()));refreshExtension();})));y+=36;
         }
+    }
+    private void extensionAction(String title,Runnable action){
+        try{commit();action.run();}
+        catch(RuntimeException|LinkageError error){operationFailed(title,error);}
     }
     private void buildMaterial(int x,int y,int w){
         String[] names={"Red","Green","Blue","Opacity","Metallic","Roughness","HDR emission","Alpha cutoff"};
@@ -538,6 +555,8 @@ public final class ModelWorkbenchScreen extends Screen implements WorkbenchExten
     private Matrix4f viewportProjection(){return camera.projection((float)viewportWidth()/viewportHeight()).mul(camera.view()).translate(-focus.x,-focus.y,-focus.z);}
     private void renderOverlays(GuiGraphics g,int mx,int my){
         Matrix4f p=viewportProjection(),root=rootTransform().matrix();
+        var overlay = new WorkbenchExtensions.Overlay(g, new Matrix4f(p).mul(root), viewportX(), viewportY(), viewportWidth(), viewportHeight());
+        for (var extension : WorkbenchExtensions.available(context())) extension.overlay(context(), overlay);
         if(showSkeleton)for(var node:metadata.nodes()){
             var matrix=new Matrix4f(root).mul(pose.node(node.path()));var point=cn.minerealms.assimploader.client.transform.GizmoMath.project(p,matrix.getTranslation(new Vector3f()),viewportWidth(),viewportHeight());
             if(point!=null){int xx=viewportX()+(int)point.x(),yy=viewportY()+(int)point.y();int color=node.path().equals(selectedNode)?0xffffdb80:0x884cd8cf;g.fill(xx-1,yy-1,xx+2,yy+2,color);}
@@ -675,7 +694,7 @@ public final class ModelWorkbenchScreen extends Screen implements WorkbenchExten
     public void export(){
         if(session==null||busy)return;
         if(project==null){saveProject(session).thenAccept(saved->export());return;}
-        prepareForAction(session).thenRun(()->{
+        prepareForAction(session,true).thenRun(()->{
             var options=new ArrayList<>(EXPORT_OPTIONS);var used=new java.util.HashSet<String>();
             EXPORT_OPTIONS.forEach(option->used.add(option.id()));
             for(var extension:WorkbenchExtensions.available(context()))for(var option:extension.exportOptions(context())) {

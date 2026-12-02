@@ -51,11 +51,15 @@ public final class WorkbenchExtensions {
         /** Explicit file import, including a portable project with existing extension metadata. */
         default CompletableFuture<Void> imported(Context context) {return initialize(context);}
         default List<Panel> panels(Context context) {return List.of();}
+        /** Bounded cached debug geometry, drawn inside the shared model viewport. Never import here. */
+        default void overlay(Context context, Overlay overlay) {}
         default boolean ownsRootTransform() {return false;}
         default ModelTransform rootTransform(Context context) {return context.session().document().transform();}
         default void rootTransform(Context context,ModelTransform transform) {context.session().edit(d->d.withTransform(transform));}
         /** Captures external authoring files asynchronously; completion must return to the client thread. */
         default CompletableFuture<Void> prepareAsync(Context context) {return CompletableFuture.completedFuture(null);}
+        /** Optional costly export baking. Saving settings must not require geometry export. */
+        default CompletableFuture<Void> prepareExportAsync(Context context) {return CompletableFuture.completedFuture(null);}
         /** Stages derived consumer data before the shared Save/Apply/Export snapshot. */
         default void prepare(Context context) {}
         default void saved(Context context) {}
@@ -90,6 +94,22 @@ public final class WorkbenchExtensions {
         String id();
         String title();
         void build(Inspector inspector);
+    }
+    public record Overlay(net.minecraft.client.gui.GuiGraphics graphics, org.joml.Matrix4f projection,
+                          int x, int y, int width, int height) {
+        public void line(org.joml.Vector3fc from, org.joml.Vector3fc to, int color) {
+            var a = cn.minerealms.assimploader.client.transform.GizmoMath.project(projection, from, width, height);
+            var b = cn.minerealms.assimploader.client.transform.GizmoMath.project(projection, to, width, height);
+            if (a == null || b == null) return;
+            float dx = b.x() - a.x(), dy = b.y() - a.y();
+            if (Math.abs(dx) + Math.abs(dy) < .01f) return;
+            var pose = graphics.pose();
+            pose.pushPose();
+            pose.translate(x + a.x(), y + a.y(), 0);
+            pose.mulPose(new org.joml.Quaternionf().rotationZ((float) Math.atan2(dy, dx)));
+            graphics.fill(0, 0, Math.max(1, (int) Math.hypot(dx, dy)), 1, color);
+            pose.popPose();
+        }
     }
     public record ExportOption(String id,String title,boolean selectedByDefault) {
         public ExportOption {
