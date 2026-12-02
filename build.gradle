@@ -19,9 +19,13 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(java_version.toInteger()
 // Run directories live at the repository root. The 1.20.1 node keeps the historical `run/`
 // layout; the 1.21.1 node gets a `-1.21.1` suffix so the two never share configs, saves or logs.
 def runSuffix = isForge ? '' : '-1.21.1'
-def runClientDir = rootProject.file("run${runSuffix}")
-def runServerDir = rootProject.file("run-server${runSuffix}")
+def runClientDir = rootProject.file(project.findProperty('clientGameDir') ?: "run${runSuffix}")
+def runServerDir = rootProject.file(project.findProperty('serverGameDir') ?: "run-server${runSuffix}")
 def runDataDir = rootProject.file("run-data${runSuffix}")
+if ((project.hasProperty('serverMeshCollisionSmoke') || project.hasProperty('serverMeshCollisionSmokeWaitForClient'))
+        && !project.hasProperty('serverGameDir')) {
+    throw new GradleException('serverMeshCollisionSmoke requires serverGameDir pointing to a disposable test directory')
+}
 
 // Values expanded into the loader metadata of either node. The loader-version ranges only
 // exist in their own node's gradle.properties, so they are added conditionally.
@@ -103,7 +107,7 @@ if (isForge) {
             }
             client {
                 client()
-                gameDirectory = rootProject.file(project.findProperty('clientGameDir') ?: "run${runSuffix}")
+                gameDirectory = runClientDir
                 if (project.hasProperty('clientUsername')) {
                     programArgument '--username'
                     programArgument project.property('clientUsername').toString()
@@ -235,6 +239,10 @@ if (isForge) {
                     systemProperty 'autotest.enabled', 'true'
                     systemProperty 'autotest.startupOnly', 'true'
                 }
+                if (project.hasProperty('clientMeshCollisionSmoke')) {
+                    if (!project.hasProperty('clientServer')) throw new GradleException('clientMeshCollisionSmoke requires clientServer')
+                    systemProperty 'assimp.meshCollisionClientSmoke', 'true'
+                }
                 if (project.hasProperty('clientPbrSmoke')) {
                     systemProperty 'autotest.enabled', 'true'
                     systemProperty 'autotest.pbr', 'true'
@@ -280,6 +288,11 @@ if (isForge) {
             server {
                 server()
                 gameDirectory = runServerDir
+                if (project.hasProperty('serverMeshCollisionSmoke') || project.hasProperty('serverMeshCollisionSmokeWaitForClient')) {
+                    systemProperty 'assimp.meshCollisionSmoke', 'true'
+                    systemProperty 'assimp.meshCollisionSmokeKubeJS', project.hasProperty('withKubeJS').toString()
+                    systemProperty 'assimp.meshCollisionSmokeWaitForClient', project.hasProperty('serverMeshCollisionSmokeWaitForClient').toString()
+                }
                 programArgument '--nogui'
                 systemProperty 'forge.enabledGameTestNamespaces', mod_id
             }
@@ -335,6 +348,7 @@ if (isForge) {
             filter {
                 includeGroup 'com.github.stephengold'
                 includeGroup 'javax.vecmath'
+                includeModule 'org.lwjgl', 'lwjgl'
             }
         }
         if (project.hasProperty('rosettaRepo')) {
@@ -514,7 +528,7 @@ if (isForge) {
             }
             client {
                 client()
-                gameDirectory = rootProject.file(project.findProperty('clientGameDir') ?: "run${runSuffix}")
+                gameDirectory = runClientDir
                 if (project.hasProperty('clientUsername')) {
                     programArgument '--username'
                     programArgument project.property('clientUsername').toString()
@@ -646,6 +660,10 @@ if (isForge) {
                     systemProperty 'autotest.enabled', 'true'
                     systemProperty 'autotest.startupOnly', 'true'
                 }
+                if (project.hasProperty('clientMeshCollisionSmoke')) {
+                    if (!project.hasProperty('clientServer')) throw new GradleException('clientMeshCollisionSmoke requires clientServer')
+                    systemProperty 'assimp.meshCollisionClientSmoke', 'true'
+                }
                 if (project.hasProperty('clientPbrSmoke')) {
                     systemProperty 'autotest.enabled', 'true'
                     systemProperty 'autotest.pbr', 'true'
@@ -691,6 +709,11 @@ if (isForge) {
             server {
                 server()
                 gameDirectory = runServerDir
+                if (project.hasProperty('serverMeshCollisionSmoke') || project.hasProperty('serverMeshCollisionSmokeWaitForClient')) {
+                    systemProperty 'assimp.meshCollisionSmoke', 'true'
+                    systemProperty 'assimp.meshCollisionSmokeKubeJS', project.hasProperty('withKubeJS').toString()
+                    systemProperty 'assimp.meshCollisionSmokeWaitForClient', project.hasProperty('serverMeshCollisionSmokeWaitForClient').toString()
+                }
                 programArgument '--nogui'
                 systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
             }
@@ -748,6 +771,7 @@ if (isForge) {
             filter {
                 includeGroup 'com.github.stephengold'
                 includeGroup 'javax.vecmath'
+                includeModule 'org.lwjgl', 'lwjgl'
             }
         }
         if (project.hasProperty('rosettaRepo')) {
@@ -884,6 +908,22 @@ stonecutter.tasks.configureSource(sourceSets.showcase)
 stonecutter.tasks.configureSource(sourceSets.integrationTest)
 
 // ---------------------------------------------------------------- shared by both nodes
+
+// Dedicated servers do not ship LWJGL Core, which Assimp requires even without rendering.
+dependencies {
+    jarJar(api("org.lwjgl:lwjgl:${lwjgl_version}") { transitive = false }) {
+        version {
+            strictly lwjgl_version_range
+            prefer lwjgl_version
+        }
+    }
+    additionalRuntimeClasspath("org.lwjgl:lwjgl:${lwjgl_version}") { transitive = false }
+    for (nativesClassifier in ['windows', 'linux', 'macos', 'windows-arm64', 'linux-arm64', 'macos-arm64']) {
+        runtimeOnly "org.lwjgl:lwjgl:${lwjgl_version}:natives-${nativesClassifier}"
+        assimpNatives "org.lwjgl:lwjgl:${lwjgl_version}:natives-${nativesClassifier}"
+        additionalRuntimeClasspath("org.lwjgl:lwjgl:${lwjgl_version}:natives-${nativesClassifier}") { transitive = false }
+    }
+}
 
 // Native pipeline. Default builds NEVER compile C++: they package the prebuilt natives that are
 // committed under src/main/resources/native/... . Passing -PbuildNative opts in to re-building
@@ -1044,6 +1084,48 @@ if (project.hasProperty('clientKubeJsSmoke')) {
             if (!kubeResult.isFile()) throw new GradleException('KubeJS acceptance did not produce a result')
             def result = new groovy.json.JsonSlurper().parse(kubeResult)
             if (result.success != true) throw new GradleException("KubeJS acceptance failed: ${result.failure}")
+        }
+    }
+}
+
+if (project.hasProperty('serverMeshCollisionSmoke') || project.hasProperty('serverMeshCollisionSmokeWaitForClient')) {
+    if (project.hasProperty('withKubeJS')) {
+        def source = rootProject.file('model-tests/kubejs/assimploader_mesh_collision_acceptance.js')
+        def target = new File(runServerDir, 'kubejs/server_scripts/assimploader_mesh_collision_acceptance.generated.js')
+        def prepare = tasks.register('prepareMeshCollisionScript') {
+            doLast {
+                if (target.exists() && !Arrays.equals(target.bytes, source.bytes))
+                    throw new GradleException('Refusing to replace an existing mesh collision acceptance script')
+                target.parentFile.mkdirs()
+                target.bytes = source.bytes
+            }
+        }
+        def cleanup = tasks.register('cleanMeshCollisionScript') {
+            doLast { if (target.isFile() && Arrays.equals(target.bytes, source.bytes)) target.delete() }
+        }
+        tasks.matching { it.name == 'runServer' }.configureEach { dependsOn prepare; finalizedBy cleanup }
+    }
+    tasks.matching { it.name == 'runServer' }.configureEach {
+        doFirst { ext.meshCollisionSmokeStartedAt = System.currentTimeMillis() }
+        doLast {
+            def result = new File(runServerDir, 'logs/latest.log')
+            def logText = result.isFile() ? result.getText('UTF-8') : ''
+            if (!result.isFile() || result.lastModified() < ext.meshCollisionSmokeStartedAt ||
+                    !logText.contains('[MeshCollisionSmoke] SUCCESS') || logText.contains('[MeshCollisionSmoke] FAILED')) {
+                throw new GradleException('Mesh collision server acceptance failed; inspect logs/latest.log')
+            }
+        }
+    }
+}
+
+if (project.hasProperty('clientMeshCollisionSmoke')) {
+    tasks.matching { it.name == 'runClient' }.configureEach {
+        doFirst { ext.meshCollisionClientSmokeStartedAt = System.currentTimeMillis() }
+        doLast {
+            def result = new File(runClientDir, 'logs/latest.log')
+            if (!result.isFile() || result.lastModified() < ext.meshCollisionClientSmokeStartedAt ||
+                    !result.getText('UTF-8').contains('[MeshCollisionClientSmoke] SUCCESS'))
+                throw new GradleException('Mesh collision client acceptance failed; inspect logs/latest.log')
         }
     }
 }

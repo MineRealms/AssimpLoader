@@ -34,6 +34,13 @@ public final class AssimpShowcase {
         ShowcaseRegistry.register(bus);
         DeerShowcaseRegistry.register(bus);
         VehicleRegistry.register(bus);
+        // The library owns profile loading and cache lifetime; this example only supplies a default.
+        cn.minerealms.assimploader.collision.MeshCollisionRegistry.registerJava(
+                new cn.minerealms.assimploader.collision.MeshCollisionProfile(
+                        cn.minerealms.assimploader.util.ResourceLocations.of(MODID, "showcase/knife_material"),
+                        cn.minerealms.assimploader.util.ResourceLocations.of(MODID,
+                                "assimp_collision_models/showcase/knife_material.fbx"),
+                        cn.minerealms.assimploader.collision.MeshCollisionDefinition.defaults()));
         //? if forge {
         bus.addListener(this::commonSetup);
         //?}
@@ -50,7 +57,9 @@ public final class AssimpShowcase {
 
     //? if forge {
     private void commonSetup(FMLCommonSetupEvent event) {
-        event.enqueueWork(VehicleNetworking::register);
+        event.enqueueWork(() -> {
+            VehicleNetworking.register();
+        });
     }
     //?}
 }

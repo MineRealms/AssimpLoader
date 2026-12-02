@@ -55,7 +55,20 @@ public class AssimpLoader {
 
     public AssimpLoader() {
         instance = this;
-        if (FMLEnvironment.dist != Dist.CLIENT) return;
+        IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
+        //? if forge {
+        modEventBus.addListener((FMLCommonSetupEvent event) -> event.enqueueWork(
+                cn.minerealms.assimploader.collision.network.MeshCollisionNetworking::register));
+        //?}
+        //? if neoforge {
+        /*
+        modEventBus.addListener(cn.minerealms.assimploader.collision.network.MeshCollisionNetworking::registerPayloads);
+        *///?}
+        if (FMLEnvironment.dist != Dist.CLIENT) {
+            // Data-pack mesh collision profiles are fitted by the dedicated server at world startup.
+            AssimpBootstrap.init();
+            return;
+        }
 
         LOGGER.info("Initializing AssimpLoader - Advanced 3D Model Loading System");
 
@@ -85,8 +98,6 @@ public class AssimpLoader {
             LOGGER.info("LWJGL Assimp initialized: version {}", assimpVersion);
             DebugLogger.info("Assimp version: {}", assimpVersion);
         }
-
-        IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
 
         // Register setup events
 

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "model": "assimpshowcase:assimp_collision_models/showcase/knife_material.fbx",
+  "meshIncludes": ["*"],
+  "meshExcludes": ["*collision_ignore*", "*helper*"],
+  "nodeIncludes": [],
+  "nodeExcludes": [],
+  "resolution": 0.125,
+  "maxBoxes": 128,
+  "maxVertices": 250000,
+  "maxVoxels": 1000000,
+  "fill": "surface"
+}

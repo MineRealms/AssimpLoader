@@ -1,5 +1,8 @@
 package cn.minerealms.assimpshowcase.showcase;
 
+import net.minecraft.resources.ResourceLocation;
+import cn.minerealms.assimploader.util.ResourceLocations;
+
 public enum ShowcaseModel {
     CIWS_MATERIAL("ciws_material", "CIWS", "Material colors"),
     CIWS_TEXTURED("ciws_textured", "CIWS", "Embedded texture"),
@@ -27,4 +30,7 @@ public enum ShowcaseModel {
     public String title() { return title; }
     public String subtitle() { return subtitle; }
     public boolean isGalleryExhibit() { return this != ROCKET_ENGINE && this != HIGHBONE_PROBE; }
+    public ResourceLocation meshCollisionProfile() {
+        return this == KNIFE_MATERIAL ? ResourceLocations.of("assimpshowcase", "showcase/knife_material") : null;
+    }
 }

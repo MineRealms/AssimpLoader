@@ -27,6 +27,8 @@
 - [动画处理器](reference/ANIMATION_PROCESSORS.md)、[求值计划](reference/POSE_EVALUATION_PLAN.md)、[Morph](reference/MORPH_TARGETS.md)、[Spring/碰撞](reference/SPRING_AND_COLLISION_RUNTIME.md)。
 - [项目格式](reference/WORKBENCH_PROJECT_FORMAT.md)、[加载生命周期](reference/LOADING_FIXES.md)、[KubeJS 重载](reference/KUBEJS_RELOAD_LIFECYCLE.md)、[Shader 参数桥](reference/SHADER_PARAMETER_BRIDGE.md)。
 - [模型能力清单](reference/MODEL_CAPABILITIES_AND_CLIP_MORPHS.md)、[世界实例](reference/WORLD_INSTANCE_RUNTIME.md)、[碰撞代理](reference/PCA_OBB_COLLISION.md)。
+- [Mesh 拟合碰撞配置](guides/MESH_COLLISION_PROFILES.md)：数据包、KubeJS/Java 配置与世界缓存生命周期。
+- [Mesh 拟合碰撞设计](reference/MESH_COLLISION_PROFILES.md)：库与示例的职责、采样配置、世界缓存和重启生效约定。
 
 ## 示例与归档
 

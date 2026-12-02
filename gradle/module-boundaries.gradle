@@ -11,9 +11,11 @@ tasks.register('verifyModuleBoundaries') {
             if (text =~ /cn\.minerealms\.(rigworks|assimpshowcase)\./ ||
                     text =~ /cn\.minerealms\.assimploader\.(showcase|deer|vehicle|rocket|example)\./)
                 throw new GradleException("Engine references a content mod: ${source}")
-            if (text =~ /\b(RegisterCommandsEvent|ServerTickEvent|DeferredRegister|SimpleChannel)\b/ ||
+            if (text =~ /\b(RegisterCommandsEvent|ServerTickEvent|DeferredRegister)\b/ ||
                     text =~ /\b(setBlock|addFreshEntity|sendToServer)\s*\(/)
                 throw new GradleException("Engine contains a gameplay server entry: ${source}")
+            if (text =~ /\bSimpleChannel\b/ && source.name != 'MeshCollisionNetworking.java')
+                throw new GradleException("Engine transport is restricted to mesh collision infrastructure: ${source}")
         }
         def archives = [
                 [task: tasks.named('jar').get(), id: 'assimploader',

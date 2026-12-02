@@ -40,7 +40,7 @@ The full text is in `licenses/GaussianSplattingViewer-MIT.txt`.
 
 ## Runtime Libraries
 
-The 1.20.1 Forge release bundles LWJGL Assimp 3.3.1 bindings and native libraries;
+The 1.20.1 Forge release bundles LWJGL Core and Assimp 3.3.1 bindings and native libraries;
 the 1.21.1 NeoForge release bundles 3.3.3 to match that Minecraft runtime.
 See `licenses/LWJGL-BSD.txt` (retained from upstream LWJGL tag `3.3.1`) and
 `licenses/Assimp-BSD.txt` (Assimp revision

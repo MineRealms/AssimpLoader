@@ -8,17 +8,35 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import cn.minerealms.assimploader.collision.MeshCollisionRegistry;
+import cn.minerealms.assimploader.collision.MeshCollisionVoxelShapes;
 import cn.minerealms.assimpshowcase.rocket.client.RocketShowcaseClient;
 
 public class ShowcaseBlock extends BaseEntityBlock {
     private final ShowcaseModel model;
 
     public ShowcaseBlock(ShowcaseModel model, Properties properties) {
-        super(properties);
+        super(model.meshCollisionProfile() == null ? properties : properties.dynamicShape());
         this.model = model;
     }
 
     public ShowcaseModel getModel() { return model; }
+
+    @Override public VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return meshShape(level);
+    }
+
+    private VoxelShape meshShape(BlockGetter level) {
+        var profile = model.meshCollisionProfile();
+        if (profile == null) return Shapes.block();
+        var boxes = MeshCollisionRegistry.worldBoxes(level, profile);
+        return boxes == null ? Shapes.block()
+                : MeshCollisionVoxelShapes.get(boxes, .5, 0, .5);
+    }
 
     //? if neoforge {
     /*
