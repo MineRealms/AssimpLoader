@@ -20,6 +20,7 @@ import cn.minerealms.assimploader.util.ResourceLocations;
 public class ShowcaseBlockEntity extends BlockEntity {
     private transient cn.minerealms.assimploader.model.AssimpScene visualScene;
     private transient AABB visualBounds;
+    private transient java.util.UUID meshCollisionToken;
     private boolean rocketBurning = true;
     private ResourceLocation exhaustProfile = ResourceLocations.of("assimploader", "kerolox");
     private double targetMassFlowKgS = -1;
@@ -30,6 +31,26 @@ public class ShowcaseBlockEntity extends BlockEntity {
 
     public ShowcaseModel getModel() {
         return ((ShowcaseBlock) getBlockState().getBlock()).getModel();
+    }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level instanceof net.minecraft.server.level.ServerLevel serverLevel && meshCollisionToken == null) {
+            ResourceLocation profile = getModel().meshCollisionProfile();
+            meshCollisionToken = cn.minerealms.assimploader.collision.MeshCollisionInstanceRegistry
+                    .register(serverLevel, worldPosition, profile);
+        }
+    }
+
+    @Override
+    public void setRemoved() {
+        if (level instanceof net.minecraft.server.level.ServerLevel serverLevel && meshCollisionToken != null) {
+            cn.minerealms.assimploader.collision.MeshCollisionInstanceRegistry
+                    .unregister(serverLevel, worldPosition, meshCollisionToken);
+            meshCollisionToken = null;
+        }
+        super.setRemoved();
     }
 
     public boolean isRocketBurning() { return rocketBurning; }

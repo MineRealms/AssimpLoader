@@ -1,6 +1,7 @@
 {
   "version": 1,
   "model": "assimpshowcase:assimp_collision_models/showcase/pbr_probe.fbx",
+  "physicsMode": "MESH",
   "nodeExcludes": ["PBR_Normal_Slope"],
   "cubeSize": 0.125,
   "meshRules": [
@@ -9,6 +10,11 @@
     { "mesh": "*", "node": "PBR_Polished_Metal*", "cubeSize": 0.25 }
   ],
   "mergeBoxes": false,
+  "materialRules": [
+    { "node": "PBR_Matte_Dielectric*", "surface": "phyworks:glass" },
+    { "node": "PBR_Polished_Dielectric*", "surface": "phyworks:glass" },
+    { "node": "PBR_Polished_Metal*", "surface": "phyworks:steel" }
+  ],
   "fill": "solid",
   "maxBoxes": 4096
 }
