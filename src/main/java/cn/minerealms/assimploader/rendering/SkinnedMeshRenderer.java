@@ -42,6 +42,14 @@ public class SkinnedMeshRenderer {
     private final Map<AssimpMesh, SkinnedMeshVBO> vboCache;
     private final BoneMatrixTBO boneMatrixTBO;
     private final Map<AssimpMesh,MorphTargetTBO> morphCache=new HashMap<>();
+    private final Map<AssimpMesh, BindMorph> bindMorphs=new java.util.LinkedHashMap<>(16,.75f,true);
+    private long bindMorphBytes;
+    private static final long BIND_MORPH_BUDGET=64L*1024*1024;
+    private static final class BindMorph {
+        final SkinnedMeshVBO vbo;
+        float[] weights;
+        BindMorph(SkinnedMeshVBO vbo) { this.vbo=vbo; }
+    }
     private int maximumMorphTexels;
     private boolean initialized = false;
     private boolean useTBO = false;
@@ -92,6 +100,32 @@ public class SkinnedMeshRenderer {
         var palette=snapshot.getBoneTransforms(mesh);
         var material=cn.minerealms.assimploader.render.ModelTextureCache.material(snapshot.getScene(),mesh);
         boolean doubleSided=material!=null&&material.isDoubleSided();
+        if(snapshot.hasActiveMorphs(mesh) && !supportsMorph(mesh) && supportsCachedMorph(mesh)) {
+            if(buffers instanceof MultiBufferSource.BufferSource source) source.endBatch();
+            Matrix4f modelView=createModelView(RenderSystem.getModelViewMatrix(),poses.last().pose());
+            try(GpuDrawState drawState=new GpuDrawState()) {
+                drawState.prepare(doubleSided);
+                var cached=bindMorphs.get(mesh);
+                if(cached==null) {
+                    long required=bindMorphBytes(mesh);
+                    var iterator=bindMorphs.entrySet().iterator();
+                    while(iterator.hasNext() && bindMorphBytes+required>BIND_MORPH_BUDGET) {
+                        var old=iterator.next();old.getValue().vbo.delete();bindMorphBytes-=bindMorphBytes(old.getKey());iterator.remove();
+                    }
+                    cached=new BindMorph(createVBO(mesh));bindMorphs.put(mesh,cached);bindMorphBytes+=required;
+                    cn.minerealms.assimploader.AssimpLoader.LOGGER.info("Cached bind Morph VBO: mesh={} vertices={} targets={} bytes={}; GPU skinning retained",
+                            mesh.getName(),mesh.getVertexCount(),mesh.getMorphTargets().size(),required);
+                }
+                float[] weights=snapshot.getMorphWeights(mesh);
+                if(!java.util.Arrays.equals(cached.weights,weights)) {
+                    var geometry=MorphDeformation.deform(mesh,weights);
+                    cached.vbo.updateGeometry(geometry.positions(),geometry.normals());cached.weights=weights.clone();
+                }
+                renderPacked(mesh,palette,createModelViewProjection(RenderSystem.getProjectionMatrix(),modelView),modelView,
+                        texture,textures,light,overlay,tint,null,null,cached.vbo);
+            }
+            return;
+        }
         if(!computeFailed && ComputeSkinning.available() && owner!=null && !owner.isClosed()
                 && AssimpLoaderConfig.getOrDefault(AssimpLoaderConfig.CLIENT.computeSkinningEnabled::get,false)
                 && !cn.minerealms.assimploader.compat.OculusCompat.shouldAvoidCustomShaders()) {
@@ -291,6 +325,13 @@ public class SkinnedMeshRenderer {
     private void renderPacked(AssimpMesh mesh, Matrix4f[] boneMatrices,
                        Matrix4f modelViewProjection, Matrix4f modelView,
                        ResourceLocation texture, TextureManager textureManager, int light, int overlay, float[] tint,float[] morphWeights,ComputeSkinning computed) {
+        renderPacked(mesh,boneMatrices,modelViewProjection,modelView,texture,textureManager,light,overlay,tint,morphWeights,computed,null);
+    }
+
+    private void renderPacked(AssimpMesh mesh, Matrix4f[] boneMatrices,
+                       Matrix4f modelViewProjection, Matrix4f modelView,
+                       ResourceLocation texture, TextureManager textureManager, int light, int overlay, float[] tint,float[] morphWeights,
+                       ComputeSkinning computed,SkinnedMeshVBO morphed) {
 
         if (!initialized) {
             throw new IllegalStateException("Renderer not initialized");
@@ -311,7 +352,7 @@ public class SkinnedMeshRenderer {
         }
 
         // Get or create VBO
-        SkinnedMeshVBO vbo = computed==null?vboCache.computeIfAbsent(mesh, m -> {
+        SkinnedMeshVBO vbo = morphed!=null?morphed:computed==null?vboCache.computeIfAbsent(mesh, m -> {
             DebugManager.info(DebugCategory.RENDER, "Creating VBO for mesh: {}", m.getName());
             return createVBO(m);
         }):null;
@@ -429,6 +470,7 @@ public class SkinnedMeshRenderer {
         vboCache.clear();
         morphCache.values().forEach(MorphTargetTBO::delete);
         morphCache.clear();
+        bindMorphs.values().forEach(value->value.vbo.delete());bindMorphs.clear();bindMorphBytes=0;
         DebugManager.debug(DebugCategory.RENDER, "Cleared VBO cache");
     }
 
@@ -463,6 +505,14 @@ public class SkinnedMeshRenderer {
     public boolean supportsMorph(AssimpMesh mesh) {
         return initialized && MorphTargetTBO.fits(mesh,maximumMorphTexels)
                 && RuntimePerformancePolicy.current().permitsGpuMorph(mesh.getMorphTargets().size(), MorphTargetTBO.texels(mesh)*16);
+    }
+
+    public boolean supportsCachedMorph(AssimpMesh mesh) {
+        return initialized && mesh.hasMorphTargets() && bindMorphBytes(mesh)<=BIND_MORPH_BUDGET;
+    }
+
+    private static long bindMorphBytes(AssimpMesh mesh) {
+        return (long)mesh.getVertexCount()*SkinnedMeshVBO.VERTEX_STRIDE+(long)mesh.getIndices().length*Integer.BYTES;
     }
 
     static float[] packPalette(Matrix4f[] palette) {

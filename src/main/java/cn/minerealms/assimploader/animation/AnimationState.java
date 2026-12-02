@@ -488,18 +488,25 @@ public class AnimationState implements AutoCloseable {
         var releaseOrder = new java.util.ArrayList<PoseModifier>();
         for (var stage : evaluationPlan.stages()) if (released.add(stage.modifier())) releaseOrder.add(stage.modifier());
         Collections.reverse(releaseOrder);
-        releaseOrder.forEach(PoseModifier::close);
+        closed = true;
         modifiers.clear();
         evaluationPlan = PoseEvaluationPlan.compile(Map.of());
+        RuntimeException failure=null;
+        for(var modifier:releaseOrder) {
+            try {modifier.close();}
+            catch(RuntimeException error) {if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);}
+        }
         layers.clear();
         morphWeights.clear();
-        if (modelInstance != null) modelInstance.release();
-        modelInstance = null;
-        poseSnapshot = null;
-        renderPoses.reset(null);
-        cachedBoneTransforms.clear();
-        boneHierarchies.clear();
-        closed = true;
+        try {if (modelInstance != null) modelInstance.release();}
+        finally {
+            modelInstance = null;
+            poseSnapshot = null;
+            renderPoses.reset(null);
+            cachedBoneTransforms.clear();
+            boneHierarchies.clear();
+        }
+        if(failure!=null)throw new IllegalStateException("Cannot close animation modifiers for "+modelName,failure);
     }
 
     private void requireOpen() {

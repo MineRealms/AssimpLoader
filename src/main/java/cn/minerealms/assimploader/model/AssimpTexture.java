@@ -40,6 +40,7 @@ public class AssimpTexture {
         if (compressed) {
             // For compressed textures Assimp stores the encoded byte count in mWidth.
             int size = aiTexture.mWidth();
+            if (size < 1 || size > 64 * 1024 * 1024) throw new IllegalArgumentException("Embedded texture exceeds 64 MiB limit");
             ByteBuffer source = aiTexture.pcDataCompressed();
             byte[] bytes = new byte[Math.max(size, 0)];
             if (source != null && size > 0) {
@@ -52,6 +53,8 @@ public class AssimpTexture {
         } else {
             int w = aiTexture.mWidth();
             int h = aiTexture.mHeight();
+            if (w < 1 || h < 1 || w > 4096 || h > 4096 || (long) w * h > 16L * 1024 * 1024)
+                throw new IllegalArgumentException("Raw embedded texture exceeds 4096x4096 limit");
             int[] pixels = new int[w * h];
             AITexel.Buffer texels = aiTexture.pcData();
             if (texels != null) {
@@ -91,6 +94,15 @@ public class AssimpTexture {
 
     public int getHeight() {
         return height;
+    }
+
+    public cn.minerealms.assimploader.material.LabPbrPacker.Image decodeBounded(int maximumDimension) throws IOException {
+        if (maximumDimension < 1 || maximumDimension > 4096) throw new IllegalArgumentException("Invalid texture dimension");
+        if (compressed) return cn.minerealms.assimploader.material.MaterialImageDecoder.read(new ByteArrayInputStream(encodedBytes), maximumDimension);
+        double scale = Math.min(1, (double) maximumDimension / Math.max(width, height));
+        int w = Math.max(1, (int) (width * scale)), h = Math.max(1, (int) (height * scale));
+        return cn.minerealms.assimploader.material.LabPbrPacker.Image.generate(w, h,
+                (x, y) -> rawAbgr[(int) ((long) y * height / h) * width + (int) ((long) x * width / w)]);
     }
 
     /**

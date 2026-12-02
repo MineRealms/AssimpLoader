@@ -16,6 +16,7 @@ public final class OculusEntityDrawBridge {
     private static final Logger LOGGER = LoggerFactory.getLogger(OculusEntityDrawBridge.class);
     private static volatile Api api;
     private static volatile boolean failed;
+    private static String availability = "not_checked";
     private static final int[] ENTITY_IDS = new int[3];
     private static final AutoCloseable NO_PHASE_CHANGE = () -> {};
 
@@ -24,25 +25,34 @@ public final class OculusEntityDrawBridge {
     /** True only during a world pass that will extend NEW_ENTITY buffers for the active pack. */
     public static boolean available() {
         if (failed || !RenderSystem.isOnRenderThread() || !OculusCompat.isIntegrationEnabled()
-                || !OculusCompat.isShadersActive()) return false;
+                || !OculusCompat.isShadersActive()) return unavailable("inactive_or_disabled");
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level == null || minecraft.player == null || minecraft.getOverlay() != null) return false;
+        if (minecraft.level == null || minecraft.player == null || minecraft.getOverlay() != null) return unavailable("outside_world");
         try {
             Api bridge = api();
             // Chat and world editors still render the level. The actual Oculus pass flags
             // exclude inventory/offscreen GUI previews without disabling resident world VBOs.
-            if (bridge == null || !bridge.isRenderingLevel.getBoolean(null)
-                    || !bridge.renderWithExtendedVertexFormat.getBoolean(null)
-                    || (bridge.useExtendedVertexFormat != null
-                    && !Boolean.TRUE.equals(bridge.useExtendedVertexFormat.invoke(bridge.worldRenderingSettings)))) return false;
+            if (bridge == null) return unavailable("api_missing");
+            if (!bridge.isRenderingLevel.getBoolean(null)) return unavailable("outside_level_pass");
+            if (!bridge.renderWithExtendedVertexFormat.getBoolean(null)) return unavailable("extended_pass_disabled");
+            if (bridge.useExtendedVertexFormat != null
+                    && !Boolean.TRUE.equals(bridge.useExtendedVertexFormat.invoke(bridge.worldRenderingSettings)))
+                return unavailable("extended_format_disabled");
             Object pipeline = bridge.currentPipeline();
-            return pipeline != null && bridge.overridePhase.getDeclaringClass().isInstance(pipeline)
-                    && bridge.overridePhase.get(pipeline) == null;
+            if (pipeline == null || !bridge.overridePhase.getDeclaringClass().isInstance(pipeline)) return unavailable("pipeline_missing");
+            Object override = bridge.overridePhase.get(pipeline);
+            if (override != null) return unavailable("override_phase:" + override);
+            availability = "available";
+            return true;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
             fail(exception);
             return false;
         }
     }
+
+    public static String availabilityReason() { return availability; }
+
+    private static boolean unavailable(String reason) { availability = reason; return false; }
 
     /**
      * Temporarily selects Iris' block-entity shader phase for a direct cached draw.

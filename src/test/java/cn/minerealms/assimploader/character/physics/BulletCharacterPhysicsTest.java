@@ -21,6 +21,68 @@ import static cn.minerealms.assimploader.character.physics.CharacterPhysicsDefin
 import static org.junit.jupiter.api.Assertions.*;
 
 class BulletCharacterPhysicsTest {
+    @Test void rotationChainsBendWithoutStretchingOrPinningEveryBoneToAnimation() {
+        try(MemoryStack stack=MemoryStack.stackPush()) {
+            var root=tree(stack);
+            var anchor=new Body("root","Root",Mode.FOLLOW,Shape.SPHERE,new Vec3(.01f,0,0),Vec3.ZERO,Rotation.IDENTITY,.02f,.3f,.6f,0,0,1,0,false);
+            var parent=new Body("parent","Parent",Mode.ROTATION,Shape.SPHERE,new Vec3(.02f,0,0),Vec3.ZERO,Rotation.IDENTITY,.02f,.3f,.6f,0,0,2,0,false,.14f);
+            var child=new Body("child","Child",Mode.ROTATION,Shape.SPHERE,new Vec3(.02f,0,0),Vec3.ZERO,Rotation.IDENTITY,.02f,.3f,.6f,0,0,2,0,false,.14f);
+            var first=new Joint("first","root","parent",new Vec3(0,1,0),Rotation.IDENTITY,Vec3.ZERO,Rotation.IDENTITY,
+                    Vec3.ZERO,Vec3.ZERO,new Vec3(-.2f,-.2f,-.2f),new Vec3(.2f,.2f,.2f),true,null);
+            var second=new Joint("second","parent","child",new Vec3(0,1,0),Rotation.IDENTITY,Vec3.ZERO,Rotation.IDENTITY,
+                    Vec3.ZERO,Vec3.ZERO,new Vec3(-.2f,-.2f,-.2f),new Vec3(.2f,.2f,.2f),true,null);
+            try(var physics=new BulletCharacterPhysics(definition(Vec3.ZERO,List.of(anchor,parent,child),List.of(first,second)),root)) {
+                physics.advance(new HashMap<>(),0);physics.applyImpulse("child",new Vector3f(.01f,0,0));
+                var locals=new HashMap<String,Matrix4f>();physics.advance(locals,1d/20);
+                var pose=new PoseGraph(root,locals);
+                assertEquals(1,pose.position("Parent").distance(pose.position("Child")),1e-5);
+                assertTrue(pose.position("Child").distance(new Vector3f(0,2,0))>.005f,"A hair chain must move its child pivot: "+pose.position("Child"));
+                for(var joint:List.of(first,second)) {
+                    var a=physics.bodyTransform(joint.bodyA()).mul(joint.frameA()).getTranslation(new Vector3f());
+                    var b=physics.bodyTransform(joint.bodyB()).mul(joint.frameB()).getTranslation(new Vector3f());
+                    assertEquals(0,a.distance(b),1e-5);
+                }
+                assertTrue(pose.global("Parent").getNormalizedRotation(new Quaternionf()).angle()<=.141f);
+            }
+        }
+    }
+    @Test void rotationModeKeepsItsOffsetBonePivotAttachedDuringZeroTimePoseChanges() {
+        try(MemoryStack stack=MemoryStack.stackPush()) {
+            var root=tree(stack);
+            var hair=new Body("hair","Child",Mode.ROTATION,Shape.CAPSULE,new Vec3(.006f,.06f,0),new Vec3(0,-.05f,0),
+                    Rotation.IDENTITY,.02f,.3f,.6f,0,0,2,0,false,.14f);
+            try(var physics=new BulletCharacterPhysics(definition(new Vec3(0,-9.81f,0),List.of(hair),List.of()),root)) {
+                physics.advance(new HashMap<>(),0);physics.applyTorqueImpulse("hair",new Vector3f(.01f,0,0));
+                for(int i=0;i<60;i++) {
+                    var locals=new HashMap<String,Matrix4f>();
+                    locals.put("Parent",new Matrix4f().translation(0,1+(i%2)*.3f,0));
+                    var expected=new PoseGraph(root,new HashMap<>(locals)).position("Child");
+                    physics.advance(locals,i%2==0?0:1d/20);
+                    var bodyPivot=physics.bodyTransform("hair").mul(new Matrix4f(hair.offset()).invert()).getTranslation(new Vector3f());
+                    assertEquals(0,bodyPivot.distance(expected),1e-5);
+                    assertEquals(0,new PoseGraph(root,locals).position("Child").distance(expected),1e-5);
+                }
+            }
+        }
+    }
+    @Test void smallSecondaryBodiesWithStiffDampingRemainAttachedDuringAnchorMotion() {
+        var fixed=new Body("fixed",null,Mode.FOLLOW,Shape.SPHERE,new Vec3(.01f,0,0),new Vec3(0,2,0),Rotation.IDENTITY,.02f,.3f,.6f,0,0,1,2,false);
+        var dynamic=new Body("hair",null,Mode.DYNAMIC,Shape.CAPSULE,new Vec3(.006f,.06f,0),new Vec3(0,1.9f,0),Rotation.IDENTITY,.02f,.3f,.6f,0,0,2,1,false);
+        var spring=new Spring(Vec3.ZERO,new Vec3(.08f,.08f,.08f),Vec3.ZERO,new Vec3(.03f,.03f,.03f),1);
+        var joint=new Joint("joint","fixed","hair",new Vec3(0,-.05f,0),Rotation.IDENTITY,new Vec3(0,.05f,0),Rotation.IDENTITY,
+                Vec3.ZERO,Vec3.ZERO,new Vec3(-.7f,-.7f,-.7f),new Vec3(.7f,.7f,.7f),true,spring);
+        var definition=new CharacterPhysicsDefinition(new Vec3(0,-9.81f,0),1d/60,2,8,4,0,List.of(fixed,dynamic),List.of(joint));
+        try(var physics=actor(definition)) {
+            for(int frame=0;frame<600;frame++) {
+                physics.setFrame(new Matrix4f().rotateZ((float)Math.sin(frame*.03)*.3f),frame*.02,0,0);
+                physics.advance(new HashMap<>(),frame==0?0:1d/60);
+                var a=physics.bodyTransform("fixed").mul(joint.frameA()).getTranslation(new Vector3f());
+                var b=physics.bodyTransform("hair").mul(joint.frameB()).getTranslation(new Vector3f());
+                assertTrue(a.isFinite()&&b.isFinite());
+                assertTrue(a.distance(b)<.05f,"Hair joint detached at frame "+frame+": "+a.distance(b));
+            }
+        }
+    }
     @Test void diagnosticProvidersNeverExposeRetiredPhysicsActors() {
         var physics=actor(definition(Vec3.ZERO,List.of(sphere("ball",null,Mode.DYNAMIC,Vec3.ZERO,1,65535)),List.of()));
         String provider="physics-lifecycle-test";
@@ -137,6 +199,28 @@ class BulletCharacterPhysicsTest {
                 assertTrue(graph.position("Parent").y<.8);
                 assertTrue(graph.global("Child").getNormalizedRotation(new Quaternionf()).angle()>.01);
                 assertEquals(Set.of("Parent","Child"),physics.controlledBones());
+            }
+        }
+    }
+
+    @Test void rotationFeedbackCapPinsHybridBonesAndAbruptTurnsResetTheActor() {
+        try(MemoryStack stack=MemoryStack.stackPush()) {
+            var root=tree(stack);
+            var hair=new Body("hair","Child",Mode.HYBRID,Shape.SPHERE,new Vec3(.01f,0,0),Vec3.ZERO,
+                    Rotation.IDENTITY,.02f,.3f,.6f,0,0,2,0,false,.14f);
+            try(var physics=new BulletCharacterPhysics(definition(Vec3.ZERO,List.of(hair),List.of()),root)) {
+                physics.setFrame(new Matrix4f(),0,0,0);physics.advance(new HashMap<>(),0);
+                physics.applyTorqueImpulse("hair",new Vector3f(.1f,.2f,0));
+                var locals=new HashMap<String,Matrix4f>();
+                physics.advance(locals,1d/60);
+                var graph=new PoseGraph(root,locals);
+                float angle=graph.global("Child").getUnnormalizedRotation(new Quaternionf()).normalize().angle();
+                assertEquals(.14f,angle,.001f);assertEquals(2,graph.position("Child").y,.00001);
+                long resets=physics.statistics().resets();
+                physics.setFrame(new Matrix4f().rotateY((float)Math.PI),0,0,0);
+                physics.advance(new HashMap<>(),0);
+                assertEquals(resets+1,physics.statistics().resets());
+                assertEquals(0,physics.linearVelocity("hair").length(),.00001);
             }
         }
     }

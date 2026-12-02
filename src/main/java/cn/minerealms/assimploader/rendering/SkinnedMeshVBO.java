@@ -29,6 +29,26 @@ public class SkinnedMeshVBO {
 
     private boolean uploaded = false;
 
+    /** Morph-only changes preserve topology, UVs and bone influences in the existing allocation. */
+    public void updateGeometry(float[] positions, float[] normals) {
+        if (!uploaded || positions.length != vertexCount * 3 || normals != null && normals.length != positions.length)
+            throw new IllegalArgumentException("Updated geometry does not match the resident mesh");
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vboId);
+        ByteBuffer mapped = GL15.glMapBuffer(GL15.GL_ARRAY_BUFFER, GL15.GL_WRITE_ONLY,
+                (long) vertexCount * VERTEX_STRIDE, null);
+        if (mapped == null) throw new IllegalStateException("Could not map cached Morph vertex data");
+        boolean intact;
+        try {
+            mapped.order(ByteOrder.nativeOrder());
+            for (int vertex = 0; vertex < vertexCount; vertex++) for (int component = 0; component < 3; component++) {
+                mapped.putFloat(vertex * VERTEX_STRIDE + component * 4, positions[vertex * 3 + component]);
+                mapped.putFloat(vertex * VERTEX_STRIDE + 12 + component * 4,
+                        normals == null ? (component == 1 ? 1 : 0) : normals[vertex * 3 + component]);
+            }
+        } finally { intact = GL15.glUnmapBuffer(GL15.GL_ARRAY_BUFFER); }
+        if (!intact) throw new IllegalStateException("Cached Morph vertex data became invalid");
+    }
+
     /**
      * Upload skinned mesh data to GPU
      *

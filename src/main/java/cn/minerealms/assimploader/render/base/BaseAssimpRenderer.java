@@ -123,7 +123,7 @@ public abstract class BaseAssimpRenderer {
                     if (selection != null && !selection.contains(instance.mesh())) continue;
                     Matrix4f[] palette = snapshot.getBoneTransforms(instance.mesh());
                     if (!transparent && instance.mesh().hasBones() && palette != null
-                            && (!snapshot.hasActiveMorphs(instance.mesh()) || skinned.supportsMorph(instance.mesh()))
+                            && (!snapshot.hasActiveMorphs(instance.mesh()) || skinned.supportsMorph(instance.mesh()) || skinned.supportsCachedMorph(instance.mesh()))
                             && skinned.isInitialized() && skinned.supports(palette.length)) {
                         try {
                             skinned.renderWithSnapshot(state, snapshot, instance.mesh(), stack, buffers,

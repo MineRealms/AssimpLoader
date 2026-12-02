@@ -10,7 +10,7 @@ import java.util.*;
 /** Versioned, format-independent rigid-body semantics. Dimensions are model-space metres; angles are radians. */
 public record CharacterPhysicsDefinition(Vec3 gravity,double fixedStep,int maxSubsteps,int solverIterations,
         float teleportDistance,int maxWorldBoxes,List<Body> bodies,List<Joint> joints) {
-    public enum Mode { FOLLOW, DYNAMIC, HYBRID }
+    public enum Mode { FOLLOW, DYNAMIC, HYBRID, ROTATION }
     public enum Shape { BOX, SPHERE, CAPSULE }
     public record Vec3(float x,float y,float z) {
         public static final Vec3 ZERO=new Vec3(0,0,0);
@@ -26,10 +26,14 @@ public record CharacterPhysicsDefinition(Vec3 gravity,double fixedStep,int maxSu
         }
         public Quaternionf quaternion() {return new Quaternionf(x,y,z,w);}
     }
-    /** BOX size is half extents; SPHERE uses size.x radius; CAPSULE uses x radius and y cylinder height, along +Y. */
+    /** BOX uses half extents; CAPSULE uses x radius/y height. maxPoseAngle caps feedback from the animated global rotation. */
     public record Body(String id,String bone,Mode mode,Shape shape,Vec3 size,Vec3 position,Rotation rotation,
             float mass,float linearDamping,float angularDamping,float friction,float restitution,int group,int mask,
-            boolean ragdoll) {
+            boolean ragdoll,float maxPoseAngle) {
+        public Body(String id,String bone,Mode mode,Shape shape,Vec3 size,Vec3 position,Rotation rotation,
+                    float mass,float linearDamping,float angularDamping,float friction,float restitution,int group,int mask,boolean ragdoll) {
+            this(id,bone,mode,shape,size,position,rotation,mass,linearDamping,angularDamping,friction,restitution,group,mask,ragdoll,(float)Math.PI);
+        }
         public Body {
             name(id);if(bone!=null) name(bone);Objects.requireNonNull(mode);Objects.requireNonNull(shape);
             Objects.requireNonNull(size);Objects.requireNonNull(position);Objects.requireNonNull(rotation);
@@ -38,10 +42,11 @@ public record CharacterPhysicsDefinition(Vec3 gravity,double fixedStep,int maxSu
             bounded(position,64,"Body offset");range(mass,.001f,10000,"mass");
             range(linearDamping,0,1,"linearDamping");range(angularDamping,0,1,"angularDamping");
             range(friction,0,10,"friction");range(restitution,0,1,"restitution");filter(group,mask);
+            range(maxPoseAngle,0,(float)Math.PI,"maxPoseAngle");
         }
         public Matrix4f offset() {return new Matrix4f().translation(position.x,position.y,position.z).rotate(rotation.quaternion());}
     }
-    /** Independent Hooke/damping forces at joint frames; Bullet owns integration, constraints and contact solving. */
+    /** Implicit PD forces at joint frames; Bullet owns integration, constraints and contact solving. */
     public record Spring(Vec3 linearStiffness,Vec3 angularStiffness,Vec3 linearDamping,Vec3 angularDamping,float maxForce) {
         public Spring {
             nonnegative(linearStiffness,10000);nonnegative(angularStiffness,10000);
@@ -85,11 +90,11 @@ public record CharacterPhysicsDefinition(Vec3 gravity,double fixedStep,int maxSu
         if(array(root,"bodies").size()>128||array(root,"joints").size()>256) throw new IllegalArgumentException("Physics definition exceeds capacity");
         List<Body> bodies=new ArrayList<>();
         for(JsonElement item:array(root,"bodies")) {
-            JsonObject b=item.getAsJsonObject();keys(b,"id","bone","mode","shape","size","position","rotation","mass","linearDamping","angularDamping","friction","restitution","group","mask","ragdoll");
+            JsonObject b=item.getAsJsonObject();keys(b,"id","bone","mode","shape","size","position","rotation","mass","linearDamping","angularDamping","friction","restitution","group","mask","ragdoll","maxPoseAngle");
             bodies.add(new Body(text(b,"id",null),text(b,"bone",null),Mode.valueOf(text(b,"mode","FOLLOW")),
                     Shape.valueOf(text(b,"shape","SPHERE")),vector(b,"size",new Vec3(.1f,.1f,.1f)),vector(b,"position",Vec3.ZERO),rotation(b,"rotation"),
                     scalar(b,"mass",1),scalar(b,"linearDamping",.05f),scalar(b,"angularDamping",.1f),scalar(b,"friction",.5f),scalar(b,"restitution",0),
-                    integer(b,"group",1),integer(b,"mask",65535),bool(b,"ragdoll",true)));
+                    integer(b,"group",1),integer(b,"mask",65535),bool(b,"ragdoll",true),scalar(b,"maxPoseAngle",(float)Math.PI)));
         }
         List<Joint> joints=new ArrayList<>();
         for(JsonElement item:array(root,"joints")) {

@@ -9,9 +9,17 @@ public final class MorphDeformation {
     private MorphDeformation() {}
 
     public static Geometry deform(AssimpMesh mesh, float[] weights) {
+        return deform(mesh, weights, true);
+    }
+
+    static float[] deformPositions(AssimpMesh mesh, float[] weights) {
+        return deform(mesh, weights, false).positions();
+    }
+
+    private static Geometry deform(AssimpMesh mesh, float[] weights, boolean includeNormals) {
         float[] effective = effectiveWeights(mesh, weights);
         float[] positions = mesh.getVertices().clone();
-        float[] normals = mesh.getNormals() == null ? null : mesh.getNormals().clone();
+        float[] normals = !includeNormals || mesh.getNormals() == null ? null : mesh.getNormals().clone();
         boolean active = false;
         for (float weight : effective) if (weight != 0) active = true;
         if (!active) return new Geometry(positions, normals);

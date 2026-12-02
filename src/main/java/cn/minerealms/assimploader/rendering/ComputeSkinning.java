@@ -18,6 +18,8 @@ public final class ComputeSkinning implements AutoCloseable {
     private static final int INPUT_STRIDE=112, OUTPUT_STRIDE=32, GROUP_SIZE=128;
     private static int sharedProgram, programUsers;
     private final AssimpMesh mesh;
+    private final boolean denseMorphs;
+    private float[] bindMorphWeights;
     private final int[] buffers=new int[4];
     private int program,vao,elements;
     private PoseSnapshot pose;
@@ -27,19 +29,24 @@ public final class ComputeSkinning implements AutoCloseable {
 
     public static long requiredBytes(AssimpMesh mesh) {
         if(!mesh.hasBones() || mesh.getSkinnedData()==null || mesh.getVertexCount()==0
-                || mesh.getMorphTargets().size()>32 || mesh.getBoneNames().size()>1024) return Long.MAX_VALUE;
-        return (long)mesh.getVertexCount()*(INPUT_STRIDE+OUTPUT_STRIDE+32L*mesh.getMorphTargets().size())
+                || mesh.getBoneNames().size()>1024) return Long.MAX_VALUE;
+        return (long)mesh.getVertexCount()*(INPUT_STRIDE+OUTPUT_STRIDE+32L*gpuMorphCount(mesh))
                 +(long)mesh.getIndices().length*4+(long)mesh.getBoneNames().size()*64;
+    }
+
+    private static int gpuMorphCount(AssimpMesh mesh) {
+        return mesh.hasMorphTargets() && MorphTargetTBO.fits(mesh, Integer.MAX_VALUE) ? mesh.getMorphTargets().size() : 0;
     }
 
     public ComputeSkinning(AssimpMesh mesh) throws IOException {
         RenderSystem.assertOnRenderThread();
         if(!available() || requiredBytes(mesh)>128L*1024*1024) throw new IllegalArgumentException("Compute mesh exceeds capability or capacity");
         this.mesh=mesh;
+        denseMorphs=gpuMorphCount(mesh)>0;
         try(State ignored=new State()) {
             long limit=GL32.glGetInteger64(GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE);
             long[] sizes={(long)mesh.getVertexCount()*INPUT_STRIDE,(long)mesh.getBoneNames().size()*64,
-                    Math.max(32L,(long)mesh.getVertexCount()*mesh.getMorphTargets().size()*32),
+                    Math.max(32L,(long)mesh.getVertexCount()*gpuMorphCount(mesh)*32),
                     (long)mesh.getVertexCount()*OUTPUT_STRIDE};
             for(long size:sizes) if(size>limit) throw new IllegalArgumentException("Compute SSBO exceeds driver limit");
             if((mesh.getVertexCount()+127L)/128>GL30.glGetIntegeri(GL43.GL_MAX_COMPUTE_WORK_GROUP_COUNT,0)
@@ -54,7 +61,7 @@ public final class ComputeSkinning implements AutoCloseable {
             buffers[1]=allocate(sizes[1]);
             buffers[2]=GL15.glGenBuffers();
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,buffers[2]);
-            GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER,mesh.hasMorphTargets()?MorphTargetTBO.pack(mesh):new float[8],GL15.GL_STATIC_DRAW);
+            GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER,denseMorphs?MorphTargetTBO.pack(mesh):new float[8],GL15.GL_STATIC_DRAW);
             checkSize(sizes[2]);
             buffers[3]=allocate(sizes[3]);
             elements=GL15.glGenBuffers();
@@ -111,13 +118,14 @@ public final class ComputeSkinning implements AutoCloseable {
         var palette=snapshot.getBoneTransforms(mesh);
         if(palette==null || palette.length!=mesh.getBoneNames().size()) throw new IllegalArgumentException("Compute palette mismatch");
         try(State ignored=new State()) {
+            if(mesh.hasMorphTargets() && !denseMorphs) updateBindMorph(snapshot);
             GlStateManager._glUseProgram(program);
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,buffers[1]);
             GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,0,SkinnedMeshRenderer.packPalette(palette));
             for(int index=0;index<4;index++) GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,index,buffers[index]);
             GL20.glUniform1i(GL20.glGetUniformLocation(program,"vertexCount"),mesh.getVertexCount());
             GL20.glUniform1i(GL20.glGetUniformLocation(program,"boneCount"),palette.length);
-            boolean morph=snapshot.hasActiveMorphs(mesh);
+            boolean morph=denseMorphs && snapshot.hasActiveMorphs(mesh);
             GL20.glUniform1i(GL20.glGetUniformLocation(program,"morphCount"),morph?mesh.getMorphTargets().size():0);
             if(morph) GL20.glUniform1fv(GL20.glGetUniformLocation(program,"morphWeights"),MorphDeformation.effectiveWeights(mesh,snapshot.getMorphWeights(mesh)));
             GL43.glDispatchCompute((mesh.getVertexCount()+127)/128,1,1);
@@ -125,6 +133,27 @@ public final class ComputeSkinning implements AutoCloseable {
                     |GL43.GL_SHADER_STORAGE_BARRIER_BIT);
             pose=snapshot;dispatches++;
         }
+    }
+
+    private void updateBindMorph(PoseSnapshot snapshot) {
+        float[] weights=snapshot.getMorphWeights(mesh);
+        if(java.util.Arrays.equals(bindMorphWeights,weights)) return;
+        var geometry=MorphDeformation.deform(mesh,weights);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,buffers[0]);
+        ByteBuffer mapped=GL15.glMapBuffer(GL43.GL_SHADER_STORAGE_BUFFER,GL15.GL_WRITE_ONLY,
+                (long)mesh.getVertexCount()*INPUT_STRIDE,null);
+        if(mapped==null) throw new IllegalStateException("Could not map Compute bind Morph input");
+        boolean intact;
+        try {
+            mapped.order(ByteOrder.nativeOrder());
+            for(int vertex=0;vertex<mesh.getVertexCount();vertex++) for(int axis=0;axis<3;axis++) {
+                mapped.putFloat(vertex*INPUT_STRIDE+axis*4,geometry.positions()[vertex*3+axis]);
+                mapped.putFloat(vertex*INPUT_STRIDE+16+axis*4,
+                        geometry.normals()==null?(axis==1?1:0):geometry.normals()[vertex*3+axis]);
+            }
+        } finally {intact=GL15.glUnmapBuffer(GL43.GL_SHADER_STORAGE_BUFFER);}
+        if(!intact) throw new IllegalStateException("Compute bind Morph input became invalid");
+        bindMorphWeights=weights;
     }
 
     public void draw() {

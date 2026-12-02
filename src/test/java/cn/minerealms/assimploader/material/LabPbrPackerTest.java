@@ -8,6 +8,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LabPbrPackerTest {
+    @Test void normalResolutionDoesNotExpandConstantSpecularAndImagesStayImmutable() {
+        var normal=LabPbrPacker.Image.generate(512,256,(x,y)->0xffff8080);
+        var material=inputs(PbrMaterialInputs.Workflow.METALLIC_ROUGHNESS,ref("normal",0),null,null,null,null,.5f,0,1,1,0);
+        var packed=LabPbrPacker.pack(material,path->normal);
+        assertEquals(512,packed.normal().width());assertEquals(256,packed.normal().height());
+        assertEquals(1,packed.specular().width());assertEquals(1,packed.specular().height());
+        int[] original={7};var image=new LabPbrPacker.Image(1,1,original);original[0]=9;
+        int[] exported=image.pixels();exported[0]=10;
+        assertEquals(7,image.pixel(0,0));
+    }
     @Test
     void scalarRoughnessAndDielectricReflectanceUseDataValuesWithoutGamma() {
         var packed = LabPbrPacker.pack(inputs(PbrMaterialInputs.Workflow.METALLIC_ROUGHNESS,

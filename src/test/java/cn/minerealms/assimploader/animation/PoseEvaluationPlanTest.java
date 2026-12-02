@@ -166,6 +166,27 @@ class PoseEvaluationPlanTest {
         assertEquals(List.of("dependent","root"),closed);
     }
 
+    @Test void closeDetachesModifiersBeforeControllerCallbacksCanEvaluateClosedPhysics() {
+        var state=new AnimationState("controller-close",MorphTargetTest.fixture());
+        boolean[] physicsClosed={false};int[] evaluations={0};
+        PoseModifier physics=new PoseModifier() {
+            @Override public Category category(){return Category.PHYSICS;}
+            @Override public void apply(AssimpScene scene,Map<String,Matrix4f> locals,double delta){
+                assertFalse(physicsClosed[0],"Controller cleanup evaluated already closed physics");evaluations[0]++;
+            }
+            @Override public void close(){physicsClosed[0]=true;}
+        };
+        PoseModifier controller=new PoseModifier() {
+            @Override public Category category(){return Category.MOTION;}
+            @Override public void apply(AssimpScene scene,Map<String,Matrix4f> locals,double delta){}
+            @Override public void close(){if(!state.isClosed())state.removeModifier("controller");}
+        };
+        state.addModifier("controller",controller);state.addModifier("physics",physics);
+        int before=evaluations[0];assertDoesNotThrow(state::close);
+        assertTrue(physicsClosed[0]);assertTrue(state.isClosed());assertNull(state.getPoseSnapshot());
+        assertEquals(before,evaluations[0]);assertDoesNotThrow(state::close);
+    }
+
     @Test void processorsInstallCompanionDependenciesAndReplaceOrRemoveAtomically() {
         try(var state=new AnimationState("processor",MorphTargetTest.fixture())) {
             var handle=new AssimpModelHandle(state);

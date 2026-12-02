@@ -6,7 +6,6 @@ import cn.minerealms.assimploader.material.LabPbrPacker;
 import cn.minerealms.assimploader.model.AssimpMaterial;
 import cn.minerealms.assimploader.model.AssimpMesh;
 import cn.minerealms.assimploader.model.AssimpScene;
-import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
@@ -18,11 +17,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -31,9 +30,10 @@ import cn.minerealms.assimploader.util.ResourceLocations;
 /** Material texture ownership shared by world, item and preview renderers, scoped to one resource generation. */
 public final class ModelTextureCache {
     public static final ResourceLocation WHITE = ResourceLocations.of("minecraft", "textures/block/white_concrete.png");
-    private static final int MAX_DIMENSION = 4096;
-    private static final long MAX_PIXELS = 16L * 1024 * 1024;
     private static final Map<AssimpScene, SceneTextures> CACHE = new IdentityHashMap<>();
+    private static final Map<Entry, Long> RESIDENT = new LinkedHashMap<>(16, .75f, true);
+    private static final TextureImageCache<ImageKey> IMAGES = new TextureImageCache<>();
+    private static long residentBytes;
     private static final AtomicInteger WORKER_ID = new AtomicInteger();
     private static final ThreadPoolExecutor WORKERS = new ThreadPoolExecutor(1, 2, 30, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(64), task -> {
@@ -41,9 +41,38 @@ public final class ModelTextureCache {
                 worker.setDaemon(true);
                 return worker;
             }, new ThreadPoolExecutor.AbortPolicy());
-    private static long nextTexture;
+    private static long nextTexture, nextScene;
 
     private ModelTextureCache() {}
+
+    private record ImageKey(long scene, String path, Path source, boolean authored, int dimension) {}
+
+    private static long budget() {
+        return (long) cn.minerealms.assimploader.config.AssimpLoaderConfig.getIntOrDefault(
+                cn.minerealms.assimploader.config.AssimpLoaderConfig.CLIENT.textureCacheSizeMB, 512) * 1024 * 1024;
+    }
+
+    private static void reserve(Entry entry, long bytes) {
+        Long previous = RESIDENT.remove(entry);
+        if (previous != null) residentBytes -= previous;
+        long limit = budget() * 3 / 4;
+        var iterator = RESIDENT.entrySet().iterator();
+        while (iterator.hasNext() && residentBytes + bytes > limit) {
+            var retired = iterator.next();
+            Entry old = retired.getKey();
+            residentBytes -= retired.getValue();
+            iterator.remove();
+            old.owner.materials.values().removeIf(value -> value == old);
+            old.owner.embedded.values().removeIf(value -> value == old);
+            old.close(Minecraft.getInstance().getTextureManager());
+            if (old.owner.materials.isEmpty() && old.owner.embedded.isEmpty()) {
+                old.owner.closed = true;
+                CACHE.remove(old.owner.scene);
+            }
+        }
+        RESIDENT.put(entry, bytes);
+        residentBytes += bytes;
+    }
 
     public static ResourceLocation getTexture(AssimpScene scene, AssimpMesh mesh) {
         return getTexture(scene, material(scene, mesh));
@@ -55,6 +84,7 @@ public final class ModelTextureCache {
         SceneTextures textures = CACHE.computeIfAbsent(scene, SceneTextures::new);
         Entry entry = textures.materials.computeIfAbsent(material,
                 ignored -> textures.create(material, material.getDiffuseTexture()));
+        RESIDENT.get(entry);
         entry.schedule();
         var view=cn.minerealms.assimploader.debug.MaterialDebugViews.current();
         if(view!=cn.minerealms.assimploader.config.AssimpLoaderConfig.MaterialView.DEFAULT) return entry.debug(view);
@@ -74,7 +104,11 @@ public final class ModelTextureCache {
         RenderSystem.assertOnRenderThread();
         SceneTextures textures = CACHE.get(scene);
         Entry entry = textures == null ? null : textures.materials.remove(material);
-        if (entry != null) entry.close(Minecraft.getInstance().getTextureManager());
+        if (entry != null) {
+            Long bytes = RESIDENT.remove(entry);
+            if (bytes != null) residentBytes -= bytes;
+            entry.close(Minecraft.getInstance().getTextureManager());
+        }
     }
 
     public static ResourceLocation getEmbeddedTexture(AssimpScene scene, int index) {
@@ -82,6 +116,7 @@ public final class ModelTextureCache {
         RenderSystem.assertOnRenderThread();
         SceneTextures textures = CACHE.computeIfAbsent(scene, SceneTextures::new);
         Entry entry = textures.embedded.computeIfAbsent(index, ignored -> textures.create(null, "*" + index));
+        RESIDENT.get(entry);
         entry.schedule();
         return entry.location;
     }
@@ -90,7 +125,7 @@ public final class ModelTextureCache {
     public static TextureStatus status(AssimpScene scene, AssimpMaterial material) {
         SceneTextures textures = CACHE.get(scene);
         Entry entry = textures == null ? null : textures.materials.get(material);
-        if (entry == null || entry.texture == null) return new TextureStatus(WHITE, false, false, false, 0, 0, "none", "none", false);
+        if (entry == null || entry.texture == null) return new TextureStatus(WHITE, false, false, false, 0, 0, "none", "none", entry != null && entry.failed);
         AssimpPbrTexture texture = entry.texture;
         return new TextureStatus(entry.location, texture.isReady(), texture.hasNormalMap(), texture.hasSpecularMap(),
                 texture.normalTextureId(), texture.specularTextureId(), entry.normalSource, entry.specularSource, entry.failed);
@@ -159,24 +194,31 @@ public final class ModelTextureCache {
             textures.closed = true;
             for (Entry entry : textures.materials.values()) entry.close(manager);
             for (Entry entry : textures.embedded.values()) entry.close(manager);
-            textures.images.clear();
         }
         CACHE.clear();
+        RESIDENT.clear();
+        residentBytes = 0;
+        IMAGES.clear();
         WORKERS.purge();
         OculusPBRSupport.reset();
     }
 
     private static final class SceneTextures {
         private final AssimpScene scene;
+        private final long imageId = nextScene++;
         private final ResourceManager resources;
         private final Map<AssimpMaterial, Entry> materials = new IdentityHashMap<>();
         private final Map<Integer, Entry> embedded = new HashMap<>();
-        private final Map<String, Optional<LabPbrPacker.Image>> images = new ConcurrentHashMap<>();
+        private final int dimension;
         private volatile boolean closed;
 
         private SceneTextures(AssimpScene scene) {
             this.scene = scene;
             resources = Minecraft.getInstance().getResourceManager();
+            dimension = TextureMemoryPolicy.dimension(scene.getMaterialCount() + scene.getTextureCount(), budget());
+            AssimpLoader.LOGGER.info("Model texture budget: source={} materials={} embedded={} maxDimension={} preparedBudgetMiB={}",
+                    scene.getSourcePath() == null ? scene.getSourceResource() : scene.getSourcePath(),
+                    scene.getMaterialCount(), scene.getTextureCount(), dimension, budget() * 3 / 4 / 1024 / 1024);
         }
 
         private Entry create(AssimpMaterial material, String path) {
@@ -212,8 +254,9 @@ public final class ModelTextureCache {
         private LabPbrPacker.Image image(String path,Path source,boolean authored) {
             if (closed || path == null || path.isBlank()) return null;
             int embedded=authoredAbsolute(path,authored)?-1:scene.findEmbeddedTextureIndex(path);
-            String key=embedded>=0?"embedded:"+embedded:source+"\0"+authored+"\0"+path;
-            return images.computeIfAbsent(key, ignored -> loadImage(path,source,authored)).orElse(null);
+            String key=embedded>=0?"embedded:"+embedded:path;
+            return IMAGES.get(new ImageKey(imageId,key,source,authored,dimension), budget() / 4,
+                    () -> loadImage(path,source,authored)).orElse(null);
         }
 
         private static boolean authoredAbsolute(String path,boolean authored){
@@ -225,31 +268,29 @@ public final class ModelTextureCache {
             try {
                 if(authoredAbsolute(path,authored)) {
                     Path selected=resolveFile(source,path,true);if(selected==null)return Optional.empty();
-                    try(InputStream stream=Files.newInputStream(selected);NativeImage image=NativeImage.read(stream)){return Optional.of(copy(image));}
+                    try(InputStream stream=Files.newInputStream(selected)){return Optional.of(decode(stream));}
                 }
                 int embeddedIndex = scene.findEmbeddedTextureIndex(path);
                 if (embeddedIndex >= 0) {
-                    try (NativeImage image = scene.getTextures().get(embeddedIndex).loadAsNativeImage()) {
-                        return Optional.of(copy(image));
-                    }
+                    return Optional.of(scene.getTextures().get(embeddedIndex).decodeBounded(dimension));
                 }
                 if(source!=null&&!java.util.Objects.equals(source,scene.getSourcePath())) {
                     Path local=resolveFile(source,path,authored);
-                    if(local!=null)try(InputStream stream=Files.newInputStream(local);NativeImage image=NativeImage.read(stream)){return Optional.of(copy(image));}
+                    if(local!=null)try(InputStream stream=Files.newInputStream(local)){return Optional.of(decode(stream));}
                 }
                 ResourceLocation resource = resolveResource(scene.getSourceResource(), path);
                 if (resource != null) {
                     var found = resources.getResource(resource);
                     if (found.isPresent()) {
-                        try (InputStream stream = found.get().open(); NativeImage image = NativeImage.read(stream)) {
-                            return Optional.of(copy(image));
+                        try (InputStream stream = found.get().open()) {
+                            return Optional.of(decode(stream));
                         }
                     }
                 }
                 Path file = resolveFile(source, path,authored);
                 if (file != null) {
-                    try (InputStream stream = Files.newInputStream(file); NativeImage image = NativeImage.read(stream)) {
-                        return Optional.of(copy(image));
+                    try (InputStream stream = Files.newInputStream(file)) {
+                        return Optional.of(decode(stream));
                     }
                 }
             } catch (IOException | RuntimeException exception) {
@@ -258,15 +299,8 @@ public final class ModelTextureCache {
             return Optional.empty();
         }
 
-        private static LabPbrPacker.Image copy(NativeImage image) throws IOException {
-            int width = image.getWidth(), height = image.getHeight();
-            if (width <= 0 || height <= 0 || width > MAX_DIMENSION || height > MAX_DIMENSION
-                    || (long) width * height > MAX_PIXELS) throw new IOException("Model texture exceeds 4096x4096 limit");
-            int[] pixels = new int[width * height];
-            for (int y = 0; y < height; y++) {
-                for (int x = 0; x < width; x++) pixels[y * width + x] = image.getPixelRGBA(x, y);
-            }
-            return new LabPbrPacker.Image(width, height, pixels);
+        private LabPbrPacker.Image decode(InputStream stream) throws IOException {
+            return cn.minerealms.assimploader.material.MaterialImageDecoder.read(stream, dimension);
         }
     }
 
@@ -282,7 +316,8 @@ public final class ModelTextureCache {
         private final Map<cn.minerealms.assimploader.config.AssimpLoaderConfig.MaterialView,ResourceLocation> debugTextures=new java.util.EnumMap<>(cn.minerealms.assimploader.config.AssimpLoaderConfig.MaterialView.class);
         private final java.util.Set<cn.minerealms.assimploader.config.AssimpLoaderConfig.MaterialView> debugPending=java.util.EnumSet.noneOf(cn.minerealms.assimploader.config.AssimpLoaderConfig.MaterialView.class);
         private boolean failed;
-        private boolean closed;
+        private boolean complete;
+        private volatile boolean closed;
         private String normalSource = "pending";
         private String specularSource = "pending";
 
@@ -297,10 +332,12 @@ public final class ModelTextureCache {
         }
 
         private void schedule() {
-            if (pending != null || failed || closed) return;
+            if (pending != null || complete || failed || closed) return;
             try {
-                pending = CompletableFuture.supplyAsync(() -> owner.prepare(material, path, source), WORKERS);
+                reserve(this, 12L * owner.dimension * owner.dimension);
+                pending = CompletableFuture.supplyAsync(() -> closed || owner.closed ? null : owner.prepare(material, path, source), WORKERS);
                 pending.whenComplete((prepared, error) -> RenderSystem.recordRenderCall(() -> {
+                    pending = null;
                     if (closed || owner.closed) return;
                     if (error != null) {
                         failed = true;
@@ -311,8 +348,15 @@ public final class ModelTextureCache {
                         OculusPBRSupport.invalidateTexture(texture);
                         texture.publish(prepared.albedo(), prepared.maps());
                         this.prepared=prepared;
+                        complete = true;
                         normalSource = prepared.normalSource();
                         specularSource = prepared.specularSource();
+                        reserve(this, TextureMemoryPolicy.bytes(prepared.albedo())
+                                + TextureMemoryPolicy.bytes(prepared.maps().normal()) + TextureMemoryPolicy.bytes(prepared.maps().specular()));
+                        AssimpLoader.LOGGER.debug("Model material ready: name={} albedo={} size={}x{} normal={} specular={} residentMiB={} sourceCacheMiB={}",
+                                material == null ? "embedded" : material.getName(), path,
+                                prepared.albedo().width(), prepared.albedo().height(), normalSource, specularSource,
+                                residentBytes / 1024 / 1024, IMAGES.bytes() / 1024 / 1024);
                     } catch (RuntimeException | LinkageError exception) {
                         failed = true;
                         AssimpLoader.LOGGER.warn("Could not upload model material {}", path, exception);
@@ -340,6 +384,7 @@ public final class ModelTextureCache {
                         try {
                             Minecraft.getInstance().getTextureManager().register(location,texture);
                             texture.setFilter(false,false);debugTextures.put(view,location);
+                            reserve(this, RESIDENT.getOrDefault(this, 0L) + TextureMemoryPolicy.bytes(image));
                         } catch(RuntimeException | Error failure) {texture.close();texture.releaseId();throw failure;}
                     }));
             } catch(RejectedExecutionException busy){debugPending.remove(view);}

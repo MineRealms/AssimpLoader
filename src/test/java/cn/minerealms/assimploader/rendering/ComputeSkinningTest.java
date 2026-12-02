@@ -6,6 +6,23 @@ import org.lwjgl.system.MemoryUtil;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ComputeSkinningTest {
+    @Test void largeMorphLibrariesRetainBoundedGpuSkinningWithoutDenseTargetAllocation() {
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            var nativeMesh = org.lwjgl.assimp.AIMesh.calloc(stack).mVertices(org.lwjgl.assimp.AIVector3D.calloc(1, stack));
+            org.lwjgl.assimp.AIMesh.nmNumVertices(nativeMesh.address(), 1);
+            var bone = org.lwjgl.assimp.AIBone.calloc(stack);
+            bone.mName().data(stack.UTF8("Joint"));
+            var weight = org.lwjgl.assimp.AIVertexWeight.calloc(1, stack); weight.get(0).mVertexId(0).mWeight(1);
+            bone.mWeights(weight); nativeMesh.mBones(stack.pointers(bone.address()));
+            var targets = stack.mallocPointer(33);
+            for (int i = 0; i < 33; i++) targets.put(org.lwjgl.assimp.AIAnimMesh.calloc(stack).mNumVertices(1).address());
+            nativeMesh.mAnimMeshes(targets.flip());
+            var mesh = new cn.minerealms.assimploader.model.AssimpMesh(nativeMesh, 0,
+                    cn.minerealms.assimploader.util.CoordinateSystemConverter.CoordinateSystem.MINECRAFT_LEFT_HANDED);
+            assertFalse(MorphTargetTBO.fits(mesh, Integer.MAX_VALUE));
+            assertTrue(ComputeSkinning.requiredBytes(mesh) < 1024);
+        }
+    }
     @Test void eightInfluencesRetainBothStd430GroupsWithoutTruncation() {
         var packed=ComputeSkinning.pack(new float[]{1,2,3,4,5,6},new float[]{0,0,1,1,0,0},new float[]{.25f,.5f,.75f,1},
                 new int[]{0,1,2,3,4,5,6,7,10,11,12,13,14,15,16,17},

@@ -23,7 +23,8 @@ import static cn.minerealms.assimploader.character.physics.CharacterPhysicsDefin
 
 /**
  * One Bullet world per avatar. Simulation coordinates use world axes relative to a double world anchor.
- * FOLLOW follows animation, DYNAMIC writes its bone, HYBRID keeps animated translation and writes rotation.
+ * FOLLOW follows animation; HYBRID pins body translation; ROTATION simulates rotation with fixed joint anchors.
+ * Unlinked ROTATION bodies pivot at the animated bone origin; linked chains preserve their parent attachments.
  * No game world, entity, GPU resource or server authority is owned by this class.
  */
 public final class BulletCharacterPhysics implements PoseModifier {
@@ -34,6 +35,8 @@ public final class BulletCharacterPhysics implements PoseModifier {
     private final DiscreteDynamicsWorld world;
     private final Map<String,BodyState> bodies=new LinkedHashMap<>();
     private final List<JointState> joints=new ArrayList<>();
+    private final List<JointState> rotationJoints=new ArrayList<>();
+    private final Set<BodyState> linkedRotations=Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<String,WorldState> worldBoxes=new LinkedHashMap<>();
     private final List<BodyState> feedback=new ArrayList<>();
     private final Matrix4f frame=new Matrix4f();
@@ -98,7 +101,11 @@ public final class BulletCharacterPhysics implements PoseModifier {
                 joint.setLinearLowerLimit(lower);joint.setLinearUpperLimit(upper);
                 joint.setAngularLowerLimit(value.angularLower().bullet());joint.setAngularUpperLimit(value.angularUpper().bullet());
                 world.addConstraint(joint,value.disableLinkedCollision());joints.add(new JointState(value,joint,a,b));
+                if(b.definition.mode()==Mode.ROTATION&&value.linearLower().equals(Vec3.ZERO)&&value.linearUpper().equals(Vec3.ZERO)) {
+                    rotationJoints.add(new JointState(value,joint,a,b));linkedRotations.add(b);
+                }
             }
+            rotationJoints.sort(Comparator.comparingInt(joint->joint.b.depth));
         } catch(RuntimeException failure) {close();throw failure;}
     }
 
@@ -113,6 +120,9 @@ public final class BulletCharacterPhysics implements PoseModifier {
         requireOpen();rigid(modelToAnchor);
         if(!Double.isFinite(worldAnchorX)||!Double.isFinite(worldAnchorY)||!Double.isFinite(worldAnchorZ)) throw new IllegalArgumentException("Non-finite physics anchor");
         if(hasAnchor) {
+            float alignment=Math.abs(frame.getNormalizedRotation(new Quaternionf()).dot(modelToAnchor.getNormalizedRotation(new Quaternionf())));
+            // A discontinuous root turn is a teleport for attached secondary bodies.
+            if(!ragdoll&&alignment<.8660254f)resetPending=true;
             double dx=worldAnchorX-anchorX,dy=worldAnchorY-anchorY,dz=worldAnchorZ-anchorZ;
             if(Math.sqrt(dx*dx+dy*dy+dz*dz)>definition.teleportDistance()) resetPending=true;
             else if(initialized&&(dx!=0||dy!=0||dz!=0)) {
@@ -194,7 +204,7 @@ public final class BulletCharacterPhysics implements PoseModifier {
         if(accumulator>capacity) {droppedSeconds+=accumulator-capacity;accumulator=capacity;}
         int planned=Math.min(definition.maxSubsteps(),(int)Math.floor((accumulator+definition.fixedStep()*1e-7)/definition.fixedStep()));
         Map<BodyState,Transform> starts=new IdentityHashMap<>();
-        for(BodyState state:bodies.values()) if(follows(state)||hybridPinned(state))
+        for(BodyState state:bodies.values()) if(follows(state)||hybridPinned(state)||rotationPinned(state))
             starts.put(state,state.body.getCenterOfMassTransform(new Transform()));
         lastSubsteps=0;
         while(accumulator+definition.fixedStep()*1e-7>=definition.fixedStep()&&lastSubsteps<definition.maxSubsteps()) {
@@ -206,19 +216,27 @@ public final class BulletCharacterPhysics implements PoseModifier {
                     place(state.body,current,false);state.body.setLinearVelocity(new javax.vecmath.Vector3f());world.updateSingleAabb(state.body);
                 }
             }
-            for(JointState joint:joints) if(joint.definition.spring()!=null) spring(joint);
+            for(JointState joint:joints) if(joint.definition.spring()!=null) spring(joint,(float)definition.fixedStep());
             world.stepSimulation((float)definition.fixedStep(),0,(float)definition.fixedStep());
+            constrainRotations(starts,(lastSubsteps+1f)/planned);
             accumulator=Math.max(0,accumulator-definition.fixedStep());lastSubsteps++;totalSubsteps++;
         }
         // Kinematic bodies must follow even while paused or when no fixed substep was due.
         for(BodyState state:bodies.values()) if(follows(state)) {place(state.body,state.target,lastSubsteps==0);world.updateSingleAabb(state.body);}
+        constrainRotations(starts,1);
         Matrix4f inverseFrame=new Matrix4f(frame).invert();
         for(BodyState state:feedback) if(!follows(state)) {
             Matrix4f result=new Matrix4f(inverseFrame).mul(joml(state.body.getCenterOfMassTransform(new Transform()))).mul(state.inverseOffset);
             result.setTranslation(result.getTranslation(new Vector3f()).div(modelScale));
             Matrix4f original=animated.get(state.definition.bone());Vector3f scale=original.getScale(new Vector3f());
             Vector3f position=hybridPinned(state)?original.getTranslation(new Vector3f()):result.getTranslation(new Vector3f());
-            graph.setGlobal(state.definition.bone(),new Matrix4f().translationRotateScale(position,result.getNormalizedRotation(new Quaternionf()),scale));
+            Quaternionf rotation=result.getNormalizedRotation(new Quaternionf());
+            if(!(ragdoll&&state.definition.ragdoll())) {
+                Quaternionf reference=original.getUnnormalizedRotation(new Quaternionf()).normalize();
+                float angle=(float)(2*Math.acos(Math.min(1,Math.abs(reference.dot(rotation)))));
+                if(angle>state.definition.maxPoseAngle())reference.slerp(rotation,state.definition.maxPoseAngle()/angle,rotation);
+            }
+            graph.setGlobal(state.definition.bone(),new Matrix4f().translationRotateScale(position,rotation,scale));
         }
     }
 
@@ -245,13 +263,13 @@ public final class BulletCharacterPhysics implements PoseModifier {
     @Override public void reset() {requireOpen();resetPending=true;accumulator=0;for(BodyState state:bodies.values()) zero(state.body);}
     @Override public void close() {
         if(closed) return;requireThread();
-        for(JointState joint:joints) world.removeConstraint(joint.constraint);joints.clear();
+        for(JointState joint:joints) world.removeConstraint(joint.constraint);joints.clear();rotationJoints.clear();linkedRotations.clear();
         for(BodyState state:bodies.values()) {world.removeRigidBody(state.body);state.body.destroy();}bodies.clear();feedback.clear();
         for(WorldState state:worldBoxes.values()) {world.removeRigidBody(state.body);state.body.destroy();}worldBoxes.clear();
         world.destroy();closed=true;accumulator=0;
     }
 
-    private void spring(JointState state) {
+    private void spring(JointState state,float step) {
         Spring spring=state.definition.spring();
         Matrix4f a=joml(state.a.body.getCenterOfMassTransform(new Transform())).mul(scaled(state.definition.frameA(),modelScale));
         Matrix4f b=joml(state.b.body.getCenterOfMassTransform(new Transform())).mul(scaled(state.definition.frameB(),modelScale));
@@ -263,7 +281,9 @@ public final class BulletCharacterPhysics implements PoseModifier {
         Quaternionf orientation=a.getNormalizedRotation(new Quaternionf()),inverse=new Quaternionf(orientation).conjugate();
         Vector3f displacement=inverse.transform(new Vector3f(pb).sub(pa));
         Vector3f relativeVelocity=inverse.transform(new Vector3f(vb.x-va.x,vb.y-va.y,vb.z-va.z));
-        Vector3f force=coefficients(displacement,relativeVelocity,spring.linearStiffness(),spring.linearDamping(),spring.maxForce());orientation.transform(force);
+        float inverseMass=state.a.body.getInvMass()+state.b.body.getInvMass();
+        Vector3f force=coefficients(displacement,relativeVelocity,spring.linearStiffness(),spring.linearDamping(),
+                spring.maxForce(),new Vector3f(inverseMass),step);orientation.transform(force);
         state.b.body.applyForce(new javax.vecmath.Vector3f(force.x,force.y,force.z),localB);
         state.a.body.applyForce(new javax.vecmath.Vector3f(-force.x,-force.y,-force.z),localA);
         Quaternionf difference=new Quaternionf(inverse).mul(b.getNormalizedRotation(new Quaternionf())).normalize();
@@ -272,16 +292,68 @@ public final class BulletCharacterPhysics implements PoseModifier {
         Vector3f angle=sine<1e-7f?new Vector3f():new Vector3f(difference.x,difference.y,difference.z).mul((float)(2*Math.atan2(sine,difference.w))/sine);
         var wa=state.a.body.getAngularVelocity(new javax.vecmath.Vector3f());var wb=state.b.body.getAngularVelocity(new javax.vecmath.Vector3f());
         Vector3f omega=inverse.transform(new Vector3f(wb.x-wa.x,wb.y-wa.y,wb.z-wa.z));
-        Vector3f torque=coefficients(angle,omega,spring.angularStiffness(),spring.angularDamping(),spring.maxForce());orientation.transform(torque);
+        var mobility=new Vector3f();
+        for(int axis=0;axis<3;axis++) {
+            var direction=orientation.transform(new Vector3f().setComponent(axis,1));
+            mobility.setComponent(axis,angularMobility(state.a.body,direction)+angularMobility(state.b.body,direction));
+        }
+        Vector3f torque=coefficients(angle,omega,spring.angularStiffness(),spring.angularDamping(),spring.maxForce(),mobility,step);orientation.transform(torque);
         state.b.body.applyTorque(new javax.vecmath.Vector3f(torque.x,torque.y,torque.z));state.a.body.applyTorque(new javax.vecmath.Vector3f(-torque.x,-torque.y,-torque.z));
         if(force.lengthSquared()+torque.lengthSquared()>1e-10f) {state.a.body.activate();state.b.body.activate();}
     }
-    private static Vector3f coefficients(Vector3f error,Vector3f velocity,Vec3 stiffness,Vec3 damping,float bound) {
-        Vector3f result=new Vector3f(-error.x*stiffness.x()-velocity.x*damping.x(),-error.y*stiffness.y()-velocity.y*damping.y(),-error.z*stiffness.z()-velocity.z*damping.z());
+    private static float angularMobility(RigidBody body,Vector3f axis) {
+        if(body.isStaticOrKinematicObject())return 0;
+        var direction=new javax.vecmath.Vector3f(axis.x,axis.y,axis.z);
+        var transformed=new javax.vecmath.Vector3f();
+        body.getInvInertiaTensorWorld(new javax.vecmath.Matrix3f()).transform(direction,transformed);
+        return Math.max(0,direction.dot(transformed))*body.getAngularFactor();
+    }
+    private static Vector3f coefficients(Vector3f error,Vector3f velocity,Vec3 stiffness,Vec3 damping,float bound,Vector3f mobility,float step) {
+        // Backward-Euler PD forces remain bounded for tiny hair inertias and stiff authored damping.
+        var k=new float[]{stiffness.x(),stiffness.y(),stiffness.z()};var c=new float[]{damping.x(),damping.y(),damping.z()};
+        Vector3f result=new Vector3f();
+        for(int axis=0;axis<3;axis++) {
+            float denominator=1+step*(c[axis]+step*k[axis])*mobility.get(axis);
+            result.setComponent(axis,(-error.get(axis)*k[axis]-velocity.get(axis)*(c[axis]+step*k[axis]))/denominator);
+        }
         if(result.lengthSquared()>bound*bound) result.normalize(bound);return result;
     }
     private boolean follows(BodyState state) {return state.definition.mode()==Mode.FOLLOW&&!(ragdoll&&state.definition.ragdoll());}
     private boolean hybridPinned(BodyState state) {return state.definition.mode()==Mode.HYBRID&&!(ragdoll&&state.definition.ragdoll());}
+    private boolean rotationPinned(BodyState state) {return state.definition.mode()==Mode.ROTATION&&!(ragdoll&&state.definition.ragdoll());}
+    private void constrainRotations(Map<BodyState,Transform> starts,float fraction) {
+        for(BodyState state:feedback) if(rotationPinned(state)) {
+            Matrix4f current=joml(state.body.getCenterOfMassTransform(new Transform()));
+            Quaternionf rotation=current.getNormalizedRotation(new Quaternionf());
+            Quaternionf reference=joml(state.target).getNormalizedRotation(new Quaternionf());
+            float angle=(float)(2*Math.acos(Math.min(1,Math.abs(reference.dot(rotation)))));
+            if(angle>state.definition.maxPoseAngle()) {
+                Vector3f pivot=new Matrix4f(current).mul(state.inverseOffset).getTranslation(new Vector3f());
+                reference.slerp(rotation,state.definition.maxPoseAngle()/angle,rotation);
+                current.identity().rotate(rotation);
+                current.setTranslation(pivot.sub(current.transformDirection(state.inverseOffset.getTranslation(new Vector3f()))));
+                place(state.body,bullet(current),false);state.body.setAngularVelocity(new javax.vecmath.Vector3f());
+                world.updateSingleAabb(state.body);
+            }
+            if(!linkedRotations.contains(state))pinBonePivot(state,interpolate(starts.get(state),state.target,fraction));
+        }
+        // Parent-first projection preserves chain lengths even across a zero-time pose publication.
+        for(JointState joint:rotationJoints) if(rotationPinned(joint.b)) {
+            Matrix4f a=joml(joint.a.body.getCenterOfMassTransform(new Transform())).mul(scaled(joint.definition.frameA(),modelScale));
+            Matrix4f current=joml(joint.b.body.getCenterOfMassTransform(new Transform()));
+            Vector3f actual=new Matrix4f(current).mul(scaled(joint.definition.frameB(),modelScale)).getTranslation(new Vector3f());
+            current.setTranslation(current.getTranslation(new Vector3f()).add(a.getTranslation(new Vector3f())).sub(actual));
+            place(joint.b.body,bullet(current),false);world.updateSingleAabb(joint.b.body);
+        }
+    }
+    private void pinBonePivot(BodyState state,Transform target) {
+        // Pin the bone origin, not the capsule centre; rotation still moves its centre of mass around the pivot.
+        Matrix4f current=joml(state.body.getCenterOfMassTransform(new Transform()));
+        Vector3f expected=joml(target).mul(state.inverseOffset).getTranslation(new Vector3f());
+        Vector3f actual=new Matrix4f(current).mul(state.inverseOffset).getTranslation(new Vector3f());
+        current.setTranslation(current.getTranslation(new Vector3f()).add(expected).sub(actual));
+        place(state.body,bullet(current),false);world.updateSingleAabb(state.body);
+    }
     private BodyState requireBody(String id) {BodyState state=bodies.get(id);if(state==null) throw new IllegalArgumentException("Unknown physics body: "+id);return state;}
     private void requireThread() {if(Thread.currentThread()!=owner) throw new IllegalStateException("Physics actor used from another thread");}
     private void requireOpen() {requireThread();if(closed) throw new IllegalStateException("Physics actor is closed");}

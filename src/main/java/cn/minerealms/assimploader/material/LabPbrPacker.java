@@ -9,15 +9,33 @@ import java.util.function.Function;
 public final class LabPbrPacker {
     private static final int MAX_PIXELS = 16 * 1024 * 1024;
 
-    public record Image(int width, int height, int[] pixels) {
-        public Image {
+    public static final class Image {
+        private final int width, height;
+        private final int[] pixels;
+
+        public Image(int width, int height, int[] pixels) {
+            this(width, height, pixels, false);
+        }
+
+        private Image(int width, int height, int[] pixels, boolean owned) {
             Objects.requireNonNull(pixels, "pixels");
             int count = pixelCount(width, height);
             if (pixels.length != count) throw new IllegalArgumentException("Image pixel count does not match dimensions");
-            pixels = pixels.clone();
+            this.width = width;
+            this.height = height;
+            this.pixels = owned ? pixels : pixels.clone();
         }
 
-        @Override public int[] pixels() { return pixels.clone(); }
+        public static Image generate(int width, int height, java.util.function.IntBinaryOperator pixel) {
+            int[] pixels = new int[pixelCount(width, height)];
+            for (int y = 0; y < height; y++) for (int x = 0; x < width; x++)
+                pixels[y * width + x] = pixel.applyAsInt(x, y);
+            return new Image(width, height, pixels, true);
+        }
+
+        public int width() { return width; }
+        public int height() { return height; }
+        public int[] pixels() { return pixels.clone(); }
         public int pixel(int x, int y) { return pixels[y * width + x]; }
     }
 
@@ -40,41 +58,42 @@ public final class LabPbrPacker {
                 || inputs.emissiveR() > 0 || inputs.emissiveG() > 0 || inputs.emissiveB() > 0;
         if (!makeNormal && !makeSpecular) return new PackedTextures(null, null);
 
-        int width = 1, height = 1;
-        for (Image image : images.values()) {
-            if (image == null) continue;
-            width = Math.max(width, image.width());
-            height = Math.max(height, image.height());
-        }
-        int count = pixelCount(width, height);
-        int[] normalPixels = makeNormal ? new int[count] : null;
-        int[] specularPixels = makeSpecular ? new int[count] : null;
+        int normalWidth = extent(true, normal, occlusion), normalHeight = extent(false, normal, occlusion);
+        int specularWidth = extent(true, roughness, metallic, emissive), specularHeight = extent(false, roughness, metallic, emissive);
+        int[] normalPixels = makeNormal ? new int[pixelCount(normalWidth, normalHeight)] : null;
+        int[] specularPixels = makeSpecular ? new int[pixelCount(specularWidth, specularHeight)] : null;
+        int width = Math.max(normalWidth, specularWidth), height = Math.max(normalHeight, specularHeight);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                int index = y * width + x;
-                if (makeNormal) {
-                    int sample = sample(normal, x, y, width, height, 0xffff8080);
+                if (makeNormal && x < normalWidth && y < normalHeight) {
+                    int sample = sample(normal, x, y, normalWidth, normalHeight, 0xffff8080);
                     double nx = ((sample & 255) / 127.5 - 1) * inputs.normalScale();
                     double ny = (((sample >>> 8) & 255) / 127.5 - 1) * inputs.normalScale();
                     if (normal == null) { nx = 0; ny = 0; }
                     double length = Math.sqrt(nx * nx + ny * ny);
                     if (length > 1) { nx /= length; ny /= length; }
-                    float ao = value(occlusion, inputs.occlusion(), x, y, width, height, 1f);
+                    float ao = value(occlusion, inputs.occlusion(), x, y, normalWidth, normalHeight, 1f);
                     ao = 1 - inputs.occlusionStrength() * (1 - ao);
                     // LabPBR reconstructs Z: blue stores AO; input normals are OpenGL Y+.
-                    normalPixels[index] = abgr(encode(nx), encode(-ny), unitByte(ao), 255);
+                    normalPixels[y * normalWidth + x] = abgr(encode(nx), encode(-ny), unitByte(ao), 255);
                 }
-                if (makeSpecular) {
-                    float rough = value(roughness, inputs.roughness(), x, y, width, height, 1f) * inputs.roughnessFactor();
-                    float metal = value(metallic, inputs.metallic(), x, y, width, height, 1f) * inputs.metallicFactor();
+                if (makeSpecular && x < specularWidth && y < specularHeight) {
+                    float rough = value(roughness, inputs.roughness(), x, y, specularWidth, specularHeight, 1f) * inputs.roughnessFactor();
+                    float metal = value(metallic, inputs.metallic(), x, y, specularWidth, specularHeight, 1f) * inputs.metallicFactor();
                     int reflectance = metal >= 0.5f ? 255 : unitByte(inputs.dielectricF0());
-                    int emission = emission(inputs, emissive, x, y, width, height);
-                    specularPixels[index] = abgr(unitByte(1 - rough), reflectance, 0, emission);
+                    int emission = emission(inputs, emissive, x, y, specularWidth, specularHeight);
+                    specularPixels[y * specularWidth + x] = abgr(unitByte(1 - rough), reflectance, 0, emission);
                 }
             }
         }
-        return new PackedTextures(makeNormal ? new Image(width, height, normalPixels) : null,
-                makeSpecular ? new Image(width, height, specularPixels) : null);
+        return new PackedTextures(makeNormal ? new Image(normalWidth, normalHeight, normalPixels, true) : null,
+                makeSpecular ? new Image(specularWidth, specularHeight, specularPixels, true) : null);
+    }
+
+    private static int extent(boolean width, Image... images) {
+        int result = 1;
+        for (Image image : images) if (image != null) result = Math.max(result, width ? image.width() : image.height());
+        return result;
     }
 
     private static Image resolve(PbrMaterialInputs.TextureRef ref, Function<String, Image> resolver,

@@ -265,7 +265,7 @@ public class AssimpLoaderConfig {
                 .defineInRange("modelCacheSize", 100, 10, 1000);
 
             textureCacheSizeMB = builder
-                .comment("Reserved texture-budget setting; shared material textures currently live until resource invalidation")
+                .comment("Material image budget in MiB: 75% prepared planes, 25% decoded source LRU; large avatars are resized before PBR packing")
                 .defineInRange("textureCacheSizeMB", 512, 64, 2048);
 
             tboEnabled = builder
@@ -276,8 +276,8 @@ public class AssimpLoaderConfig {
                 .comment("Maximum TBO size (number of bones)")
                 .defineInRange("maxTBOBones", 1024, 64, 16384);
 
-            computeSkinningEnabled = builder.comment("Opt-in OpenGL 4.3 skinning; vanilla and Oculus ENTITY VBO paths. Falls back when unavailable.")
-                    .define("computeSkinningEnabled", false);
+            computeSkinningEnabled = builder.comment("Use OpenGL 4.3 skinning when supported; vanilla and Oculus/Iris ENTITY VBO paths. Falls back on failure.")
+                    .define("computeSkinningEnabled", true);
             computeSkinningMiB = builder.comment("Total Compute skinning buffer budget in MiB")
                     .defineInRange("computeSkinningMiB", 128, 1, 1024);
             computeSkinningOwners = builder.comment("Maximum cached Compute animation owners")

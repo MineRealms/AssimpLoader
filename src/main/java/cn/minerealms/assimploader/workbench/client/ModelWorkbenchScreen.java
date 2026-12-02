@@ -83,6 +83,7 @@ public final class ModelWorkbenchScreen extends Screen implements WorkbenchExten
     private String selectedNode="",selectedSocket="",status="",query="";
     private String extensionPanel="";
     private String pendingImportExtension;
+    private Path pendingImportPath;
     private boolean pendingImport;
     private List<ExtensionPanel> extensionPanels=List.of();
     private int selectedMaterial=-1;
@@ -199,12 +200,23 @@ public final class ModelWorkbenchScreen extends Screen implements WorkbenchExten
         importPath(input,null);
     }
     public void requestImport(String extension){
-        if(busy&&operation==Operation.NORMAL&&session==null){pendingImport=true;pendingImportExtension=extension;return;}
+        if(busy&&operation==Operation.NORMAL&&session==null){pendingImport=true;pendingImportPath=null;pendingImportExtension=extension;return;}
         if(!allowReplace())return;
         chooseFile(true,extension);
     }
     public void importPath(Path input,String extension){
-        if(!allowReplace())return;
+        // Opening a workspace starts an asynchronous project scan before consumers can import.
+        if(busy&&operation==Operation.NORMAL&&session==null){
+            pendingImport=true;pendingImportPath=input;pendingImportExtension=extension;
+            AssimpLoader.LOGGER.info("Workbench import queued while initializing: source={} extension={}",input,extension);
+            return;
+        }
+        if(!allowReplace()){
+            AssimpLoader.LOGGER.warn("Workbench import rejected: source={} extension={} busy={} dirty={} status={}",
+                    input,extension,busy,session!=null&&session.dirty(),status);
+            return;
+        }
+        AssimpLoader.LOGGER.info("Workbench import started: source={} extension={}",input,extension);
         if(input.getFileName().toString().endsWith(".workbench.json")||java.nio.file.Files.isDirectory(input)&&
                 java.nio.file.Files.isRegularFile(input.resolve(WorkbenchProjectStore.PROJECT_FILE))){
             task("Opening project",()->{try{return withRecovery(store.open(input));}catch(Exception e){throw new RuntimeException(e);}},opened->{
@@ -225,12 +237,17 @@ public final class ModelWorkbenchScreen extends Screen implements WorkbenchExten
                 return result;
             }).whenComplete((unused,error)->{
                 if(error!=null&&session==imported){restoreAfterImport(previous,opened.project(),error);return;}
-                if(error==null&&session==imported){status="Imported"+(extension==null?"":" ["+extension+"]");refreshExtension();fit();}
+                if(error==null&&session==imported){
+                    status="Imported"+(extension==null?"":" ["+extension+"]");refreshExtension();fit();
+                    AssimpLoader.LOGGER.info("Workbench import completed: source={} project={} extension={}",input,projectPath(),extension);
+                }
             });
         });
     }
     private void restoreAfterImport(PreviousProject previous,WorkbenchProjectStore.Project imported,Throwable failure){
         boolean canceled=operationCause(failure) instanceof CancellationException;
+        if(canceled)AssimpLoader.LOGGER.info("Workbench import canceled: project={}",imported.documentPath());
+        else AssimpLoader.LOGGER.warn("Workbench import failed: project={}",imported.documentPath(),operationCause(failure));
         if(previous.scene()!=null){
             load(previous.scene(),previous.metadata(),previous.project(),previous.session().document(),previous.session().document().assetId());
             session=previous.session();clock=previous.clock();playing=previous.playing();loop=previous.loop();speed=previous.speed();
@@ -452,7 +469,12 @@ public final class ModelWorkbenchScreen extends Screen implements WorkbenchExten
     private void animationEdit(){if(session!=null)edit(d->d.withAnimation(new WorkbenchDocument.AnimationPreview(d.animation().clip(),clock,speed,loop,playing)));}
     private double duration(){return session==null?0:metadata.clips().stream().filter(c->c.name().equals(session.document().animation().clip())).mapToDouble(SceneMetadata.ClipInfo::seconds).findFirst().orElse(0);}
     @Override public void tick(){
-        if(pendingImport&&!busy&&minecraft.screen==this){String extension=pendingImportExtension;pendingImport=false;pendingImportExtension=null;requestImport(extension);return;}
+        if(pendingImport&&!busy&&minecraft.screen==this){
+            String extension=pendingImportExtension;Path input=pendingImportPath;
+            pendingImport=false;pendingImportExtension=null;pendingImportPath=null;
+            if(input==null)requestImport(extension);else importPath(input,extension);
+            return;
+        }
         //? if forge {
         // 1.21 deleted EditBox#tick(); the caret now advances inside EditBox#renderWidget.
         if(search!=null)search.tick();fields.forEach(EditBox::tick);

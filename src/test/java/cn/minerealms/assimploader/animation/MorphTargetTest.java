@@ -81,6 +81,32 @@ public class MorphTargetTest {
     }
 
     @Test
+    void cachedMorphBoundsFollowDifferentOwnersAndBonePoses() {
+        AssimpScene scene = fixture(true);
+        AssimpMesh mesh = scene.getMeshes().get(0);
+        float[] weights = {1};
+        PoseSnapshot first = PoseSnapshot.capture(1, scene, Map.of(), Map.of(mesh, weights));
+        PoseSnapshot moved = PoseSnapshot.capture(2, scene,
+                Map.of("Joint", new Matrix4f().translation(5, 0, 0)), Map.of(mesh, weights));
+        weights[0] = -.5f;
+        PoseSnapshot other = PoseSnapshot.capture(3, scene, Map.of(), Map.of(mesh, weights));
+        PoseSnapshot repeated = PoseSnapshot.capture(4, scene, Map.of(), Map.of(mesh, new float[]{1}));
+        assertEquals(3, first.getBounds().maxX, 1e-5);
+        assertEquals(8, moved.getBounds().maxX, 1e-5);
+        assertEquals(-1, other.getBounds().minX, 1e-5);
+        assertEquals(first.getBounds(), repeated.getBounds());
+        assertArrayEquals(MorphDeformation.deform(mesh, weights).positions(),
+                MorphDeformation.deformPositions(mesh, weights));
+    }
+
+    @Test void selectedInfluenceBoundsFollowMorphAndBonePoseAndIgnoreUnknownBones() {
+        var scene=fixture(true);var mesh=scene.getMeshes().get(0);
+        var pose=PoseSnapshot.capture(1,scene,Map.of("Joint",new Matrix4f().translation(5,0,0)),Map.of(mesh,new float[]{1}));
+        assertEquals(pose.getBounds(),pose.getBoneInfluenceBounds(java.util.Set.of("Joint")));
+        assertNull(pose.getBoneInfluenceBounds(java.util.Set.of("Missing")));
+    }
+
+    @Test
     void perInstancePlaybackSamplesMorphChannelsAndExplicitWeightsOverrideThem() {
         AssimpScene scene = fixture();
         AssimpMesh mesh = scene.getMeshes().get(0);

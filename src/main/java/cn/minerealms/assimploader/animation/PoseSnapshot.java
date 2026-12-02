@@ -9,6 +9,7 @@ import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -21,7 +22,7 @@ import java.util.WeakHashMap;
 /** A complete pose whose matrices cannot be changed by its producer or consumers. */
 public final class PoseSnapshot {
     private static final AABB EMPTY_BOUNDS = new AABB(-0.5, 0, -0.5, 0.5, 1, 0.5);
-    private static final Map<AssimpScene, Map<AssimpMesh, MeshBounds>> BOUNDS_CACHE = new WeakHashMap<>();
+    private static final Map<AssimpScene, SceneBounds> BOUNDS_CACHE = new WeakHashMap<>();
 
     private final long frameId;
     private final AssimpScene scene;
@@ -176,6 +177,24 @@ public final class PoseSnapshot {
 
     public AABB getBounds() { return bounds; }
 
+    /** Posed vertices influenced by selected bones, e.g. feet without hair or accessory extremes. */
+    public AABB getBoneInfluenceBounds(java.util.Set<String> names) {
+        SceneBounds cached;
+        synchronized(BOUNDS_CACHE) {cached=BOUNDS_CACHE.computeIfAbsent(scene,PoseSnapshot::prepareBounds);}
+        BoundsAccumulator result=new BoundsAccumulator();
+        for(var mesh:scene.getMeshes()) {
+            var palette=palettes.get(mesh);
+            if(palette==null)continue;
+            var meshBounds=cached.forWeights(mesh,morphWeights.get(mesh));
+            int index=0;
+            for(String name:mesh.getBoneOffsets().keySet()) {
+                if(names.contains(name))result.include(meshBounds.bones()[index],palette[index]);
+                index++;
+            }
+        }
+        return result.toAabb();
+    }
+
     public float[] getMorphWeights(AssimpMesh mesh) {
         float[] weights = morphWeights.get(mesh);
         return weights == null ? new float[0] : weights.clone();
@@ -215,21 +234,14 @@ public final class PoseSnapshot {
 
     private static AABB calculateBounds(AssimpScene scene, List<MeshInstance> instances,
                                         Map<AssimpMesh, Matrix4f[]> palettes, Map<AssimpMesh, float[]> morphWeights) {
-        Map<AssimpMesh, MeshBounds> layout;
+        SceneBounds cached;
         synchronized (BOUNDS_CACHE) {
-            layout = BOUNDS_CACHE.computeIfAbsent(scene, PoseSnapshot::prepareBounds);
-        }
-        if (!morphWeights.isEmpty()) {
-            layout = new IdentityHashMap<>(layout);
-            for (var entry : morphWeights.entrySet()) if (active(entry.getValue())) {
-                AssimpMesh mesh = entry.getKey();
-                layout.put(mesh, prepareMeshBounds(mesh, MorphDeformation.deform(mesh, entry.getValue()).positions()));
-            }
+            cached = BOUNDS_CACHE.computeIfAbsent(scene, PoseSnapshot::prepareBounds);
         }
         BoundsAccumulator result = new BoundsAccumulator();
         Map<AssimpMesh, Boolean> visitedSkinned = new IdentityHashMap<>();
         for (MeshInstance instance : instances) {
-            MeshBounds mesh = layout.get(instance.mesh());
+            MeshBounds mesh = cached.forWeights(instance.mesh(), morphWeights.get(instance.mesh()));
             Matrix4f[] palette = palettes.get(instance.mesh());
             if (!scene.isDynamic() || palette == null) {
                 result.include(mesh.all(), instance.transform);
@@ -244,14 +256,33 @@ public final class PoseSnapshot {
         return bounds == null ? EMPTY_BOUNDS : bounds;
     }
 
-    private static Map<AssimpMesh, MeshBounds> prepareBounds(AssimpScene scene) {
+    private static SceneBounds prepareBounds(AssimpScene scene) {
         // Values retain mesh data only, so the weak scene keys remain collectible.
         Map<AssimpMesh, MeshBounds> layout = new IdentityHashMap<>();
         for (AssimpMesh mesh : scene.getMeshes()) {
             layout.put(mesh, prepareMeshBounds(mesh, mesh.getVertices()));
         }
-        return layout;
+        return new SceneBounds(layout);
     }
+
+    private static final class SceneBounds {
+        private final Map<AssimpMesh, MeshBounds> bind;
+        private final Map<AssimpMesh, CachedMorphBounds> morphed = new IdentityHashMap<>();
+
+        private SceneBounds(Map<AssimpMesh, MeshBounds> bind) { this.bind = bind; }
+
+        // Keep at most one immutable bounds result per mesh, shared across snapshots and render passes.
+        private synchronized MeshBounds forWeights(AssimpMesh mesh, float[] weights) {
+            if (!active(weights)) return bind.get(mesh);
+            CachedMorphBounds previous = morphed.get(mesh);
+            if (previous != null && Arrays.equals(previous.weights(), weights)) return previous.bounds();
+            MeshBounds bounds = prepareMeshBounds(mesh, MorphDeformation.deformPositions(mesh, weights));
+            morphed.put(mesh, new CachedMorphBounds(weights.clone(), bounds));
+            return bounds;
+        }
+    }
+
+    private record CachedMorphBounds(float[] weights, MeshBounds bounds) {}
 
     private static MeshBounds prepareMeshBounds(AssimpMesh mesh, float[] vertices) {
         BoundsAccumulator all = new BoundsAccumulator();
