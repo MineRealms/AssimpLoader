@@ -46,5 +46,5 @@ public record MeshCollisionProfile(ResourceLocation id, ResourceLocation model, 
         return fromJson(id, json);
     }
 
-    public String canonical() { return "fitter-2|" + id + "|" + model + "|" + enabled + "|" + definition.canonical(); }
+    public String canonical() { return "fitter-3|" + id + "|" + model + "|" + enabled + "|" + definition.canonical(); }
 }

@@ -65,6 +65,24 @@ class MeshCollisionWorldDataTest {
         assertSame(fallback, broken.get(ID));
     }
 
+    @Test void changedMeshGridRuleOnlyReplacesCubesAtTheNextWorldStart() {
+        var resources = new Resources();
+        resources.put(MODEL, MeshCollisionFitterTest.CUBE);
+        var first = new MeshCollisionWorldData();
+        first.start(resources, Map.of(ID, PROFILE), Map.of());
+        var original = first.get(ID);
+        var changed = MeshCollisionProfile.fromJson(ID, MODEL,
+                "{\"meshRules\":[{\"mesh\":\"cube\",\"cubeSize\":0.25}]}");
+        first.start(resources, Map.of(ID, changed), Map.of());
+        assertSame(original, first.get(ID));
+        var next = MeshCollisionWorldData.load(first.saveData(new CompoundTag()));
+        next.start(resources, Map.of(ID, changed), Map.of());
+        assertEquals(512, original.boxes().size());
+        assertEquals(64, next.get(ID).boxes().size());
+        var saved = MeshCollisionWorldData.load(next.saveData(new CompoundTag()));
+        assertEquals(next.get(ID), saved.get(ID));
+    }
+
     @Test void datapackAndKubeJsOverridesRespectPrecedenceWithoutMutatingLiveSnapshot() {
         var resources = new Resources();
         resources.put(MODEL, MeshCollisionFitterTest.CUBE);

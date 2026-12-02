@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -83,6 +84,98 @@ class MeshCollisionFitterTest {
                 JsonParser.parseString("{\"resolution\":0.001}").getAsJsonObject()));
         assertThrows(IllegalArgumentException.class, () -> MeshCollisionDefinition.fromJson(
                 JsonParser.parseString("{\"surprise\":true}").getAsJsonObject()));
+    }
+
+    @Test void sphereIsFilledWithEqualCubesAndRetainsItsSteppedRoundOutline() {
+        var scene = scene(sphere());
+        var coarse = MeshCollisionFitter.fit(scene, definition("{\"cubeSize\":0.25}"));
+        var fine = MeshCollisionFitter.fit(scene, definition("{\"cubeSize\":0.125}"));
+        assertTrue(fine.boxes().size() > coarse.boxes().size() * 4);
+        assertTrue(fine.boxes().size() > 128);
+        assertEquals(fine.occupiedVoxels(), fine.boxes().size());
+        for (var box : fine.boxes()) {
+            assertCube(box, .125f);
+            double x = (box.minX() + box.maxX()) / 2, y = (box.minY() + box.maxY()) / 2, z = (box.minZ() + box.maxZ()) / 2;
+            assertTrue(Math.sqrt(x * x + y * y + z * z) <= 1 + Math.sqrt(3) * .125, "Cube is outside the sphere cover");
+        }
+        for (float x = -.75f; x <= .75f; x += .125f)
+            for (float y = -.75f; y <= .75f; y += .125f)
+                for (float z = -.75f; z <= .75f; z += .125f)
+                    if (x * x + y * y + z * z < .75f * .75f)
+                        assertTrue(contains(fine, x, y, z), "Missing solid sphere interior");
+        assertFalse(contains(fine, .9f, .9f, .9f), "Sphere was replaced with its enclosing AABB");
+        assertTrue(fine.boxes().stream().anyMatch(box -> box.maxY() == 1));
+    }
+
+    @Test void perMeshCubeSizesAndNodeRulesSurviveOneCombinedFit() {
+        var scene = new AssimpModelLoader().loadModelFromMemory("meshes.obj",
+                (CUBE + CUBE.replace("o cube", "o fine")).getBytes(StandardCharsets.UTF_8), ModelImportMode.DYNAMIC);
+        assertNotNull(scene.findNodeByName("fine"));
+        scene.findNodeByName("fine").getTransformation().translate(2, 0, 0);
+        var rules = definition("{\"cubeSize\":0.5,\"meshRules\":["
+                + "{\"mesh\":\"*\",\"cubeSize\":0.5},"
+                + "{\"mesh\":\"fine\",\"node\":\"fine\",\"cubeSize\":0.25}]}");
+        assertEquals(.25f, rules.cubeSize("fine", "fine"));
+        assertEquals(.5f, rules.cubeSize("fine", "other"));
+        var result = MeshCollisionFitter.fit(scene, rules);
+        assertEquals(2, result.sampledMeshes());
+        assertEquals(72, result.boxes().size());
+        assertEquals(72, result.sampledGridCells());
+        for (var box : result.boxes()) assertCube(box, box.minX() >= 2 ? .25f : .5f);
+        assertFalse(contains(result, 1.5f, .5f, -.5f), "Distinct mesh grids must not fill the gap");
+        var excluded = definition("{\"meshExcludes\":[\"fine\"],\"cubeSize\":0.5,"
+                + "\"meshRules\":[{\"mesh\":\"fine\",\"cubeSize\":0.25}]}");
+        assertEquals(1, MeshCollisionFitter.fit(scene, excluded).sampledMeshes());
+        assertNotEquals(rules.canonical(), excluded.canonical());
+    }
+
+    @Test void cubeModeBudgetFailsWithoutReplacingTheShapeAndMergeIsExplicit() {
+        var scene = scene(CUBE);
+        assertThrows(IllegalArgumentException.class, () -> MeshCollisionFitter.fit(scene,
+                definition("{\"cubeSize\":0.125,\"maxBoxes\":128}")));
+        var merged = MeshCollisionFitter.fit(scene,
+                definition("{\"cubeSize\":0.125,\"maxBoxes\":128,\"mergeBoxes\":true}"));
+        assertEquals(1, merged.boxes().size());
+        assertEquals(512, merged.occupiedVoxels());
+        assertThrows(IllegalArgumentException.class, () -> definition("{\"cubeSize\":0.125,\"resolution\":0.25}"));
+        assertThrows(IllegalArgumentException.class, () -> definition("{\"mergeBoxes\":\"true\"}"));
+        assertThrows(IllegalArgumentException.class, () -> definition("{\"meshRules\":[{\"mesh\":\"*\",\"cubeSize\":0.001}]}"));
+        assertThrows(IllegalArgumentException.class, () -> definition("{\"meshRules\":[{\"mesh\":\"*\",\"surprise\":1}]}"));
+    }
+
+    private static MeshCollisionDefinition definition(String json) {
+        return MeshCollisionDefinition.fromJson(JsonParser.parseString(json).getAsJsonObject());
+    }
+
+    private static void assertCube(MeshCollisionBoxes.Box box, float size) {
+        assertEquals(size, box.maxX() - box.minX(), 1e-6);
+        assertEquals(size, box.maxY() - box.minY(), 1e-6);
+        assertEquals(size, box.maxZ() - box.minZ(), 1e-6);
+    }
+
+    private static boolean contains(MeshCollisionBoxes fit, float x, float y, float z) {
+        return fit.boxes().stream().anyMatch(box -> x >= box.minX() && x < box.maxX()
+                && y >= box.minY() && y < box.maxY() && z >= box.minZ() && z < box.maxZ());
+    }
+
+    private static String sphere() {
+        int rings = 12, segments = 24;
+        StringBuilder obj = new StringBuilder("o sphere\n");
+        for (int y = 0; y <= rings; y++) {
+            double latitude = Math.PI * y / rings;
+            for (int x = 0; x < segments; x++) {
+                double longitude = Math.PI * 2 * x / segments;
+                obj.append(String.format(Locale.ROOT, "v %.8f %.8f %.8f%n", Math.sin(latitude) * Math.cos(longitude),
+                        Math.cos(latitude), Math.sin(latitude) * Math.sin(longitude)));
+            }
+        }
+        for (int y = 0; y < rings; y++) for (int x = 0; x < segments; x++) {
+            int a = y * segments + x + 1, b = y * segments + (x + 1) % segments + 1;
+            int c = b + segments, d = a + segments;
+            if (y > 0) obj.append("f ").append(a).append(' ').append(d).append(' ').append(b).append('\n');
+            if (y + 1 < rings) obj.append("f ").append(b).append(' ').append(d).append(' ').append(c).append('\n');
+        }
+        return obj.toString();
     }
 
     private static cn.minerealms.assimploader.model.AssimpScene scene(String obj) {

@@ -17,7 +17,7 @@ public final class MeshCollisionClientCache {
         if (sessionId.equals(session)) return;
         if (snapshot.size() > 256) throw new IllegalArgumentException("Too many server mesh collision profiles");
         long total = snapshot.values().stream().mapToLong(value -> value.boxes().size()).sum();
-        if (total > 4096) throw new IllegalArgumentException("Server mesh collision snapshot exceeds box limit");
+        if (total > MeshCollisionBoxes.MAX_SNAPSHOT_BOXES) throw new IllegalArgumentException("Server mesh collision snapshot exceeds box limit");
         boxes = Map.copyOf(snapshot);
         session = sessionId;
         org.slf4j.LoggerFactory.getLogger("AssimpLoader").info(

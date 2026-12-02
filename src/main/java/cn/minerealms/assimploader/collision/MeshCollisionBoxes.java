@@ -4,15 +4,22 @@ import java.util.List;
 
 /** Immutable model-local collision boxes and deterministic fit statistics. */
 public record MeshCollisionBoxes(List<Box> boxes, int sampledMeshes, int sampledVertices, int occupiedVoxels,
-                                 int resolutionCellsX, int resolutionCellsY, int resolutionCellsZ) {
+                                 int resolutionCellsX, int resolutionCellsY, int resolutionCellsZ, int sampledGridCells) {
+    public static final int MAX_BOXES_PER_PROFILE = 4096;
+    public static final int MAX_SNAPSHOT_BOXES = 32768;
+
+    public MeshCollisionBoxes(List<Box> boxes, int meshes, int vertices, int voxels, int nx, int ny, int nz) {
+        this(boxes, meshes, vertices, voxels, nx, ny, nz, Math.toIntExact((long) nx * ny * nz));
+    }
+
     public MeshCollisionBoxes {
         boxes = List.copyOf(boxes);
-        if (boxes.isEmpty() || boxes.size() > 1024 || sampledMeshes < 1 || sampledMeshes > 4096
+        if (boxes.isEmpty() || boxes.size() > MAX_BOXES_PER_PROFILE || sampledMeshes < 1 || sampledMeshes > 4096
                 || sampledVertices < 3 || sampledVertices > 2_000_000 || occupiedVoxels < 1 || occupiedVoxels > 4_000_000
                 || resolutionCellsX < 1 || resolutionCellsX > 512 || resolutionCellsY < 1 || resolutionCellsY > 512
                 || resolutionCellsZ < 1 || resolutionCellsZ > 512
-                || (long) resolutionCellsX * resolutionCellsY * resolutionCellsZ > 4_000_000
-                || occupiedVoxels > (long) resolutionCellsX * resolutionCellsY * resolutionCellsZ)
+                || sampledGridCells < Math.max(resolutionCellsX, Math.max(resolutionCellsY, resolutionCellsZ))
+                || sampledGridCells > 4_000_000 || occupiedVoxels > sampledGridCells)
             throw new IllegalArgumentException("Invalid mesh collision fit statistics");
     }
 

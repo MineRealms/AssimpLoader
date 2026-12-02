@@ -12,7 +12,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class MeshCollisionNetworking {
-    private static final String PROTOCOL = "1";
+    private static final String PROTOCOL = "2";
     private static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocations.of(AssimpLoader.MODID, "mesh_collision"))
             .networkProtocolVersion(() -> PROTOCOL).clientAcceptedVersions(NetworkRegistry.acceptMissingOr(PROTOCOL::equals))
@@ -43,7 +43,7 @@ public final class MeshCollisionNetworking {
         private static boolean registered;
         public static synchronized void registerPayloads(RegisterPayloadHandlersEvent event) {
             if (registered) return;
-            PayloadRegistrar registrar = event.registrar("1").optional();
+            PayloadRegistrar registrar = event.registrar("2").optional();
             registrar.playToClient(MeshCollisionSnapshotPacket.TYPE, MeshCollisionSnapshotPacket.STREAM_CODEC,
                     MeshCollisionSnapshotPacket::handle);
             registered = true;

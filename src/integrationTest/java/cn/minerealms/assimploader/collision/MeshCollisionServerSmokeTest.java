@@ -69,6 +69,21 @@ public final class MeshCollisionServerSmokeTest {
             require(Math.abs(probe.getBoundingBox().minY - y) < 1e-5, "entity did not land on sampled mesh surface");
             probe.discard();
 
+            var sphereProfile = ResourceLocations.of("assimpshowcase", "showcase/pbr_probe");
+            var sphereBoxes = data.get(sphereProfile);
+            require(sphereBoxes != null, "missing per-mesh sphere profile");
+            var sphereSizes = sphereBoxes.boxes().stream().map(box -> box.maxX() - box.minX()).collect(java.util.stream.Collectors.toSet());
+            require(sphereSizes.equals(java.util.Set.of(.0625f, .125f, .25f)), "sphere rules lost independent cube sizes");
+            var spherePos = pos.offset(4, 0, 0);
+            var sphereState = ShowcaseRegistry.block(ShowcaseModel.PBR_PROBE).defaultBlockState();
+            level.setBlock(spherePos, sphereState, 3);
+            var sphereShape = sphereState.getCollisionShape(level, spherePos, CollisionContext.empty());
+            for (double centerX : new double[]{-.84, 0, .84}) {
+                var sample = new AABB(centerX - .01, .39, -.01, centerX + .01, .41, .01)
+                        .move(spherePos.getX() + .5, spherePos.getY(), spherePos.getZ() + .5);
+                require(!level.noCollision(sample), "sphere solid center or cross-anchor collision missing: " + centerX);
+            }
+
             AssimpLoader.LOGGER.info("[MeshCollisionSmoke] Entity contact and empty anchor verified; reloading server resources");
             server.reloadResources(server.getPackRepository().getSelectedIds()).whenComplete((ignored, failure) -> server.execute(() -> {
                 if (failure != null) { fail(server, failure); return; }
@@ -77,6 +92,9 @@ public final class MeshCollisionServerSmokeTest {
                     require(data == MeshCollisionWorldData.get(level), "reload replaced world cache");
                     require(session.equals(data.session()) && boxes == data.get(profile), "reload mutated active snapshot");
                     require(state.getCollisionShape(level, pos, CollisionContext.empty()) == actual, "reload replaced collision shape");
+                    require(sphereBoxes == data.get(sphereProfile)
+                            && sphereState.getCollisionShape(level, spherePos, CollisionContext.empty()) == sphereShape,
+                            "reload replaced per-mesh sphere cubes");
                     if (Boolean.getBoolean("assimp.meshCollisionSmokeWaitForClient")) {
                         awaitingClient = server;
                         AssimpLoader.LOGGER.info("[MeshCollisionSmoke] Waiting for client snapshot acceptance");

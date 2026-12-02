@@ -7,7 +7,9 @@ import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Bounded triangle-to-voxel fitting. Call off render/tick hot paths and cache the immutable result. */
 public final class MeshCollisionFitter {
@@ -22,7 +24,7 @@ public final class MeshCollisionFitter {
             collect(scene.getRootNode(), new Matrix4f(), scene, definition, parts, 0);
         } else {
             for (AssimpMesh mesh : scene.getMeshes()) if (definition.includes(scene, mesh))
-                parts.add(new Part(mesh, new Matrix4f()));
+                parts.add(new Part(mesh, new Matrix4f(), definition.cubeSize(mesh.getName(), scene.getNodeNameForMesh(mesh))));
         }
         if (parts.size() > 4096) throw new IllegalArgumentException("Mesh collision part budget exceeded");
         for (Part part : parts) {
@@ -43,6 +45,23 @@ public final class MeshCollisionFitter {
         parts.removeIf(part -> part.vertices == null || part.indices.length < 3);
         if (parts.isEmpty() || vertexCount < 3) throw new IllegalArgumentException("No indexed triangle meshes selected for collision");
 
+        // Parts sharing a cell size share a grid. Separate grids preserve each mesh rule's exact cube dimensions.
+        Map<Float, List<Part>> grids = new LinkedHashMap<>();
+        for (Part part : parts) grids.computeIfAbsent(part.cubeSize, ignored -> new ArrayList<>()).add(part);
+        List<MeshCollisionBoxes.Box> boxes = new ArrayList<>();
+        Budget budget = new Budget();
+        int occupied = 0, nx = 0, ny = 0, nz = 0;
+        for (var grid : grids.entrySet()) {
+            GridFit fit = fitGrid(grid.getValue(), grid.getKey(), definition, budget, definition.maxBoxes() - boxes.size());
+            boxes.addAll(fit.boxes);
+            occupied += fit.occupied;
+            nx = Math.max(nx, fit.nx); ny = Math.max(ny, fit.ny); nz = Math.max(nz, fit.nz);
+        }
+        return new MeshCollisionBoxes(boxes, parts.size(), vertexCount, occupied, nx, ny, nz, budget.gridCells);
+    }
+
+    private static GridFit fitGrid(List<Part> parts, float resolution, MeshCollisionDefinition definition,
+                                   Budget budget, int remainingBoxes) {
         double minX = Double.POSITIVE_INFINITY, minY = minX, minZ = minX;
         double maxX = Double.NEGATIVE_INFINITY, maxY = maxX, maxZ = maxX;
         for (Part part : parts) for (int i = 0; i < part.vertices.length; i += 3) {
@@ -53,17 +72,16 @@ public final class MeshCollisionFitter {
             minX = Math.min(minX, x); minY = Math.min(minY, y); minZ = Math.min(minZ, z);
             maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); maxZ = Math.max(maxZ, z);
         }
-        float resolution = definition.resolution();
         double ox = Math.floor(minX / resolution) * resolution;
         double oy = Math.floor(minY / resolution) * resolution;
         double oz = Math.floor(minZ / resolution) * resolution;
         int nx = cells(maxX, ox, resolution), ny = cells(maxY, oy, resolution), nz = cells(maxZ, oz, resolution);
         long total = (long) nx * ny * nz;
-        if (nx > 512 || ny > 512 || nz > 512 || total > definition.maxVoxels())
+        if (nx > 512 || ny > 512 || nz > 512 || total + budget.gridCells > definition.maxVoxels())
             throw new IllegalArgumentException("Mesh collision voxel budget exceeded: " + nx + "x" + ny + "x" + nz + "=" + total);
+        budget.gridCells += (int) total;
 
         byte[] cells = new byte[(int) total];
-        long tests = 0;
         for (Part part : parts) {
             int[] indices = part.indices;
             float[] vertices = part.vertices;
@@ -72,15 +90,15 @@ public final class MeshCollisionFitter {
                 float ax = vertices[a], ay = vertices[a + 1], az = vertices[a + 2];
                 float bx = vertices[b], by = vertices[b + 1], bz = vertices[b + 2];
                 float cx = vertices[c], cy = vertices[c + 1], cz = vertices[c + 2];
-                int x0 = clamp((int) Math.floor((Math.min(ax, Math.min(bx, cx)) - ox) / resolution), nx);
+                int x0 = clamp((int) Math.floor((Math.min(ax, Math.min(bx, cx)) - ox) / resolution - .00001), nx);
                 int x1 = clamp((int) Math.floor((Math.max(ax, Math.max(bx, cx)) - ox) / resolution), nx);
-                int y0 = clamp((int) Math.floor((Math.min(ay, Math.min(by, cy)) - oy) / resolution), ny);
+                int y0 = clamp((int) Math.floor((Math.min(ay, Math.min(by, cy)) - oy) / resolution - .00001), ny);
                 int y1 = clamp((int) Math.floor((Math.max(ay, Math.max(by, cy)) - oy) / resolution), ny);
-                int z0 = clamp((int) Math.floor((Math.min(az, Math.min(bz, cz)) - oz) / resolution), nz);
+                int z0 = clamp((int) Math.floor((Math.min(az, Math.min(bz, cz)) - oz) / resolution - .00001), nz);
                 int z1 = clamp((int) Math.floor((Math.max(az, Math.max(bz, cz)) - oz) / resolution), nz);
                 long candidates = (long) (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
-                tests += candidates;
-                if (tests > MAX_TRIANGLE_CELL_TESTS) throw new IllegalArgumentException("Mesh collision triangle work budget exceeded");
+                budget.triangleTests += candidates;
+                if (budget.triangleTests > MAX_TRIANGLE_CELL_TESTS) throw new IllegalArgumentException("Mesh collision triangle work budget exceeded");
                 for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) {
                     float centerX = (float) (ox + (x + .5) * resolution);
                     float centerY = (float) (oy + (y + .5) * resolution);
@@ -95,8 +113,10 @@ public final class MeshCollisionFitter {
         for (byte value : cells) if (value != 0) occupied++;
         if (occupied == 0) throw new IllegalArgumentException("Selected triangles did not occupy any collision voxels");
 
-        List<MeshCollisionBoxes.Box> boxes = merge(cells, nx, ny, nz, ox, oy, oz, resolution, definition.maxBoxes());
-        return new MeshCollisionBoxes(boxes, parts.size(), vertexCount, occupied, nx, ny, nz);
+        List<MeshCollisionBoxes.Box> boxes = definition.mergeBoxes()
+                ? merge(cells, nx, ny, nz, ox, oy, oz, resolution, remainingBoxes)
+                : cubes(cells, nx, ny, nz, ox, oy, oz, resolution, occupied, remainingBoxes);
+        return new GridFit(boxes, occupied, nx, ny, nz);
     }
 
     private static void collect(AssimpNode node, Matrix4f parent, AssimpScene scene, MeshCollisionDefinition definition, List<Part> parts, int depth) {
@@ -105,7 +125,8 @@ public final class MeshCollisionFitter {
         for (int index : node.getMeshIndices()) {
             if (index >= 0 && index < scene.getMeshes().size()) {
                 AssimpMesh mesh = scene.getMeshes().get(index);
-                if (definition.includes(mesh.getName(), node.getName())) parts.add(new Part(mesh, transform));
+                if (definition.includes(mesh.getName(), node.getName()))
+                    parts.add(new Part(mesh, transform, definition.cubeSize(mesh.getName(), node.getName())));
             }
         }
         for (AssimpNode child : node.getChildren()) collect(child, transform, scene, definition, parts, depth + 1);
@@ -194,6 +215,19 @@ public final class MeshCollisionFitter {
         return write;
     }
 
+    private static List<MeshCollisionBoxes.Box> cubes(byte[] cells, int nx, int ny, int nz,
+                                                       double ox, double oy, double oz, float size, int occupied, int maximum) {
+        if (occupied > maximum)
+            throw new IllegalArgumentException("Mesh collision cube budget exceeded; increase cubeSize or maxBoxes");
+        List<MeshCollisionBoxes.Box> boxes = new ArrayList<>(occupied);
+        for (int y = 0; y < ny; y++) for (int z = 0; z < nz; z++) for (int x = 0; x < nx; x++) {
+            if (cells[(y * nz + z) * nx + x] != 1) continue;
+            boxes.add(new MeshCollisionBoxes.Box((float) (ox + x * size), (float) (oy + y * size), (float) (oz + z * size),
+                    (float) (ox + (x + 1) * size), (float) (oy + (y + 1) * size), (float) (oz + (z + 1) * size)));
+        }
+        return boxes;
+    }
+
     private static List<MeshCollisionBoxes.Box> merge(byte[] cells, int nx, int ny, int nz,
                                                        double ox, double oy, double oz, float resolution, int maximum) {
         List<MeshCollisionBoxes.Box> boxes = new ArrayList<>();
@@ -230,8 +264,17 @@ public final class MeshCollisionFitter {
     private static final class Part {
         private final AssimpMesh mesh;
         private final Matrix4f transform;
+        private final float cubeSize;
         private float[] vertices;
         private int[] indices;
-        private Part(AssimpMesh mesh, Matrix4f transform) { this.mesh = mesh; this.transform = transform; }
+        private Part(AssimpMesh mesh, Matrix4f transform, float cubeSize) {
+            this.mesh = mesh; this.transform = transform; this.cubeSize = cubeSize;
+        }
+    }
+
+    private record GridFit(List<MeshCollisionBoxes.Box> boxes, int occupied, int nx, int ny, int nz) {}
+    private static final class Budget {
+        private long triangleTests;
+        private int gridCells;
     }
 }

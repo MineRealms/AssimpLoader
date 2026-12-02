@@ -31,6 +31,6 @@ public enum ShowcaseModel {
     public String subtitle() { return subtitle; }
     public boolean isGalleryExhibit() { return this != ROCKET_ENGINE && this != HIGHBONE_PROBE; }
     public ResourceLocation meshCollisionProfile() {
-        return this == KNIFE_MATERIAL ? ResourceLocations.of("assimpshowcase", "showcase/knife_material") : null;
+        return ResourceLocations.of("assimpshowcase", "showcase/" + modelName);
     }
 }

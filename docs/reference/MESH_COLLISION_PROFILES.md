@@ -1,10 +1,13 @@
 # Mesh-Fitted Collision Profiles
 
-Status: implemented for static showcase blocks. Forge 1.20.1 and NeoForge 1.21.1
-dedicated-server acceptance covers actual entity contact, empty mesh regions,
-pathfinding views, KubeJS authoring, disk cache reuse, immutable resource
-reloads, and live client snapshot delivery on both loaders. NeoForge login was
-also checked with Iris/Sodium loaded, without an active shader pack. See
+Status: implemented for static showcase blocks, with configurable per-mesh cube
+grids and solid filling. Unit tests cover both Forge 1.20.1 and NeoForge 1.21.1.
+Dedicated-server acceptance covers actual entity contact, empty mesh regions,
+pathfinding views, KubeJS authoring, disk cache reuse, and immutable resource
+reloads. Both current server runs also checked solid sphere cubes at independent
+sizes. Live client delivery on both loaders was verified before this extension;
+the extended protocol has bounded codec tests. That earlier NeoForge login had
+Iris/Sodium loaded, without an active shader pack. See
 ../guides/MESH_COLLISION_PROFILES.md for the format and limits.
 
 AssimpLoader owns the reusable mesh sampling, fitting, cache, and query APIs.
@@ -60,6 +63,14 @@ reconnects use the current server snapshot and disconnect clears active client
 ownership. Client reloads cannot clear or rebuild this cache, and clients never
 upload authoritative fitted boxes. Collision data is separate from mutable
 instance position/orientation: moving an instance does not refit its profile.
+
+Each profile supplies a default cubeSize and ordered meshRules overriding it
+by mesh and optional node glob. Exclusions take precedence. Surface-intersecting
+cells cover the mesh; solid fill adds enclosed interior cells. Default output
+keeps every cube individually. Optional mergeBoxes compresses only the exact
+occupied union. A round mesh therefore becomes a round stepped volume rather
+than one enclosing cuboid. Different-size grids have shared profile work/box
+budgets, and the compiled cube lists follow the same SavedData lifetime.
 
 The initial fitting adapter targets static showcase geometry. Skinned meshes
 are rejected; animated pose fitting is outside this cache. The geometry fitter has finite limits on source

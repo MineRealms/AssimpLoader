@@ -112,12 +112,40 @@ class ShowcaseAssetsTest {
             var fit = MeshCollisionFitter.fit(scene, profile.definition());
             assertFalse(fit.boxes().isEmpty());
             assertEquals(scene.getMeshes().size(), fit.sampledMeshes());
-            assertTrue(fit.boxes().size() <= 128);
+            assertTrue(fit.boxes().size() > 128);
+            assertEquals(fit.boxes().size(), fit.occupiedVoxels());
+            assertTrue(fit.boxes().stream().allMatch(box -> Math.abs((box.maxX() - box.minX()) - (box.maxY() - box.minY())) < 1e-6));
             assertTrue(fit.boxes().stream().allMatch(box -> box.minY() >= -0.125f && box.maxY() <= 1.875f));
 
             var excludesEverything = new MeshCollisionDefinition(List.of("*"), List.of("*"), List.of(), List.of(),
                     .125f, 128, 250_000, 1_000_000, MeshCollisionDefinition.Fill.SURFACE);
             assertTrue(scene.getMeshes().stream().noneMatch(mesh -> excludesEverything.includes(scene, mesh)));
+        }
+    }
+
+    @Test
+    void sphereShowcaseUsesThreeConfiguredCubeSizesAndFilledCenters() throws Exception {
+        try (var model = getClass().getResourceAsStream("/data/assimpshowcase/assimp_collision_models/showcase/pbr_probe.fbx");
+             var stream = getClass().getResourceAsStream("/data/assimpshowcase/assimp_mesh_collisions/showcase/pbr_probe.json")) {
+            assertNotNull(model);
+            assertNotNull(stream);
+            var profile = MeshCollisionProfile.fromJson(cn.minerealms.assimploader.util.ResourceLocations.of("assimpshowcase", "showcase/pbr_probe"),
+                    JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject());
+            var scene = new AssimpModelLoader().loadModelFromMemory("pbr_probe.fbx", model.readAllBytes(), ModelImportMode.DYNAMIC);
+            var fit = MeshCollisionFitter.fit(scene, profile.definition());
+            assertEquals(3, fit.sampledMeshes(), "Slope helper must be excluded; three spheres must remain");
+            var sizes = fit.boxes().stream().map(box -> box.maxX() - box.minX()).collect(java.util.stream.Collectors.toSet());
+            assertEquals(java.util.Set.of(.0625f, .125f, .25f), sizes,
+                    scene.getMeshes().stream().map(mesh -> mesh.getName() + " @ " + scene.getNodeNameForMesh(mesh)).toList().toString());
+            for (var box : fit.boxes()) {
+                assertEquals(box.maxX() - box.minX(), box.maxY() - box.minY(), 1e-6);
+                assertEquals(box.maxX() - box.minX(), box.maxZ() - box.minZ(), 1e-6);
+            }
+            assertEquals(fit.boxes().size(), fit.occupiedVoxels());
+            for (float x : new float[]{-.84f, 0, .84f}) {
+                assertTrue(fit.boxes().stream().anyMatch(box -> x >= box.minX() && x < box.maxX()
+                        && .4f >= box.minY() && .4f < box.maxY() && 0 >= box.minZ() && 0 < box.maxZ()), "Unfilled sphere center " + x);
+            }
         }
     }
 

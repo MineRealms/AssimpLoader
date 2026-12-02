@@ -34,7 +34,7 @@ public final class MeshCollisionWorldData extends SavedData {
     private static final Logger LOGGER = LoggerFactory.getLogger("AssimpLoader");
     private static final int DATA_VERSION = 1;
     private static final int MAX_PROFILES = 256;
-    private static final int MAX_WORLD_BOXES = 4096;
+    private static final int MAX_WORLD_BOXES = MeshCollisionBoxes.MAX_SNAPSHOT_BOXES;
     private static final int MAX_DEPENDENCIES = 256;
     private static final long MAX_RESOURCE_BYTES = 64L * 1024 * 1024;
 
@@ -66,7 +66,7 @@ public final class MeshCollisionWorldData extends SavedData {
                 CompoundTag tag = (CompoundTag) item;
                 ResourceLocation id = ResourceLocations.parse(tag.getString("id"));
                 int count = tag.getInt("boxesCount");
-                if (count < 1 || count > 1024) throw new IllegalArgumentException("Invalid cached box count for " + id);
+                if (count < 1 || count > MeshCollisionBoxes.MAX_BOXES_PER_PROFILE) throw new IllegalArgumentException("Invalid cached box count for " + id);
                 ListTag boxesTag = tag.getList("boxes", Tag.TAG_COMPOUND);
                 if (boxesTag.size() != count) throw new IllegalArgumentException("Corrupt cached collision boxes for " + id);
                 List<MeshCollisionBoxes.Box> boxes = new ArrayList<>(count);
@@ -75,8 +75,10 @@ public final class MeshCollisionWorldData extends SavedData {
                     boxes.add(new MeshCollisionBoxes.Box(box.getFloat("x0"), box.getFloat("y0"), box.getFloat("z0"),
                             box.getFloat("x1"), box.getFloat("y1"), box.getFloat("z1")));
                 }
+                int nx = tag.getInt("nx"), ny = tag.getInt("ny"), nz = tag.getInt("nz");
+                int gridCells = tag.contains("gridCells") ? tag.getInt("gridCells") : Math.toIntExact((long) nx * ny * nz);
                 MeshCollisionBoxes fit = new MeshCollisionBoxes(boxes, tag.getInt("meshes"), tag.getInt("vertices"),
-                        tag.getInt("voxels"), tag.getInt("nx"), tag.getInt("ny"), tag.getInt("nz"));
+                        tag.getInt("voxels"), nx, ny, nz, gridCells);
                 Map<ResourceLocation, String> dependencies = new LinkedHashMap<>();
                 ListTag deps = tag.getList("dependencies", Tag.TAG_COMPOUND);
                 if (deps.size() > MAX_DEPENDENCIES) throw new IllegalArgumentException("Too many cached mesh dependencies");
@@ -138,7 +140,7 @@ public final class MeshCollisionWorldData extends SavedData {
                 String definition = profile.canonical();
                 if (old != null && old.definition.equals(definition) && old.dependenciesMatch(manager)) {
                     if (totalBoxes + old.boxes.boxes().size() > MAX_WORLD_BOXES)
-                        throw new IllegalArgumentException("World mesh collision snapshot exceeds 4096 boxes");
+                        throw new IllegalArgumentException("World mesh collision snapshot exceeds " + MAX_WORLD_BOXES + " boxes");
                     next.put(id, old);
                     totalBoxes += old.boxes.boxes().size();
                     reused++;
@@ -163,13 +165,14 @@ public final class MeshCollisionWorldData extends SavedData {
                 }, ModelImportMode.DYNAMIC);
                 MeshCollisionBoxes boxes = MeshCollisionFitter.fit(scene, profile.definition());
                 if (totalBoxes + boxes.boxes().size() > MAX_WORLD_BOXES)
-                    throw new IllegalArgumentException("World mesh collision snapshot exceeds 4096 boxes");
+                    throw new IllegalArgumentException("World mesh collision snapshot exceeds " + MAX_WORLD_BOXES + " boxes");
                 String fingerprint = fingerprint(definition, hashes);
                 next.put(id, new Entry(fingerprint, definition, Map.copyOf(hashes), boxes));
                 totalBoxes += boxes.boxes().size();
                 fitted++;
-                LOGGER.info("[ASSIMPLOADER][COLLISION] Fitted {}: {} meshes, {} vertices, {} voxels, {} boxes",
-                        id, boxes.sampledMeshes(), boxes.sampledVertices(), boxes.occupiedVoxels(), boxes.boxes().size());
+                LOGGER.info("[ASSIMPLOADER][COLLISION] Fitted {}: {} meshes, {} vertices, {}/{} occupied/grid cells, {} boxes, cubeSize={}, meshRules={}, mergeBoxes={}",
+                        id, boxes.sampledMeshes(), boxes.sampledVertices(), boxes.occupiedVoxels(), boxes.sampledGridCells(),
+                        boxes.boxes().size(), profile.definition().cubeSize(), profile.definition().meshRules().size(), profile.definition().mergeBoxes());
             } catch (Exception | LinkageError failure) {
                 failed++;
                 if (old != null && totalBoxes + old.boxes.boxes().size() <= MAX_WORLD_BOXES) {
@@ -236,6 +239,7 @@ public final class MeshCollisionWorldData extends SavedData {
             tag.putInt("meshes", entry.boxes.sampledMeshes());
             tag.putInt("vertices", entry.boxes.sampledVertices());
             tag.putInt("voxels", entry.boxes.occupiedVoxels());
+            tag.putInt("gridCells", entry.boxes.sampledGridCells());
             tag.putInt("nx", entry.boxes.resolutionCellsX()); tag.putInt("ny", entry.boxes.resolutionCellsY()); tag.putInt("nz", entry.boxes.resolutionCellsZ());
             tag.putInt("boxesCount", entry.boxes.boxes().size());
             ListTag boxes = new ListTag();

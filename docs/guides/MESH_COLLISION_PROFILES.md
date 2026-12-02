@@ -18,11 +18,16 @@ connected client's texture or render resources.
       "meshExcludes": ["*_collision_ignore*", "*_glass*"],
       "nodeIncludes": [],
       "nodeExcludes": ["Decoration_*"],
-      "resolution": 0.125,
-      "maxBoxes": 128,
+      "cubeSize": 0.125,
+      "meshRules": [
+        { "mesh": "Chair_Cushion*", "cubeSize": 0.0625 },
+        { "mesh": "Chair_Leg*", "cubeSize": 0.03125 }
+      ],
+      "mergeBoxes": false,
+      "maxBoxes": 4096,
       "maxVertices": 250000,
       "maxVoxels": 1000000,
-      "fill": "surface"
+      "fill": "solid"
     }
 
 Mesh and node selectors are case-sensitive glob patterns. * matches any
@@ -32,8 +37,33 @@ invalid paths, unsupported profile versions, and work-budget violations fail
 the profile and are written to the server logger. The fill value is surface or
 solid; surface is suitable for open meshes and preserves hollow objects.
 
-Defaults are 1/8-block resolution, 128 boxes, 250,000 vertices, and 1,000,000
-grid cells. Hard limits reject excessive assets instead of stalling world load.
+cubeSize is the side length of each sampled cube in model units (one unit is
+one Minecraft block). A sphere is covered with a staircase of cubes intersecting
+its triangles, and solid fills its enclosed interior with cubes too. Empty
+outside corners remain empty; the result is not the sphere's enclosing AABB.
+The conservative surface cover may extend by up to one cell per axis.
+
+meshRules override cubeSize for individual meshes. Each entry requires a mesh
+glob and cubeSize; an optional node glob restricts the scene-node instance.
+Both must match, and the last matching rule wins. Include/exclude rules are
+applied first, so a size rule cannot restore an excluded mesh. Different sizes
+use separate grids after node transforms. Meshes with equal sizes share a grid;
+solid filling requires a closed surface within that grid. Open/leaking meshes
+can only provide a surface cover.
+
+By default mergeBoxes is false: saved and synchronized boxes are individual,
+equal-sided cubes at each mesh's configured size. Setting it to true allows
+adjacent occupied cells to be compressed into cuboids with exactly the same
+occupied union. Minecraft may also optimize its runtime VoxelShape without
+changing that collision volume. The legacy resolution field aliases cubeSize;
+do not specify both.
+
+Defaults are 1/8-block cubes, solid fill, no merging, 4096 cubes/boxes, 250,000
+vertices, and 1,000,000 grid cells summed across all size grids. Sizes range from
+1/64 to 1 block. Each profile permits at most 4096 boxes, and a server snapshot
+at most 32768 boxes. Hard limits reject excessive assets instead of stalling world load.
+Exceeding maxBoxes never silently changes cubeSize or substitutes a giant box;
+startup logs the error and keeps the previous valid world fit when available.
 Skinned meshes are currently rejected. Fit animated models from their static
 source/bind-pose meshes, or exclude them. Rotation/scale imported in the node
 tree is baked into each mesh before fitting.
@@ -69,9 +99,11 @@ definition.
       JSON.stringify({
         meshIncludes: ['*'],
         meshExcludes: ['*collision_ignore*'],
-        resolution: 0.125,
-        maxBoxes: 128,
-        fill: 'surface'
+        cubeSize: 0.125,
+        meshRules: [{ mesh: '*Blade*', cubeSize: 0.03125 }],
+        mergeBoxes: false,
+        maxBoxes: 4096,
+        fill: 'solid'
       })
     )
 
@@ -93,12 +125,19 @@ type is used by all authoring paths:
     var model = ResourceLocations.of("example", "assimp_collision_models/props/chair.fbx");
     var selection = new MeshCollisionDefinition(
             List.of("Chair_*"), List.of("*_collision_ignore*"),
-            List.of(), List.of("Decoration_*"), .125f, 128,
-            250_000, 1_000_000, MeshCollisionDefinition.Fill.SURFACE);
+            List.of(), List.of("Decoration_*"), .125f, 4096,
+            250_000, 1_000_000, MeshCollisionDefinition.Fill.SOLID,
+            List.of(new MeshCollisionDefinition.MeshRule("Chair_Cushion*", .0625f)), false);
     MeshCollisionRegistry.registerJava(new MeshCollisionProfile(id, model, selection));
 
-The showcase sample fits a packaged knife mesh and returns its generated
-multi-box shape from the showcase_knife_material block. Cross-block block
+The showcase samples fit a packaged knife and three PBR spheres. The spheres
+use 1/16, 1/8, and 1/4-block cubes selected by node name; their slope helper is
+excluded. See the bundled pbr_probe.json for the full per-mesh example. The
+knife uses a uniform 1/16-block grid. Every showcase model queries the
+conventional profile assimpshowcase:showcase/<modelName>; adding its data-pack
+profile and server source model enables fitting without changing Java. Models
+without a configured profile retain the previous full anchor-block shape.
+Cross-block block
 collision uses vanilla's large-shape scan; host adapters for models extending
 more than one block beyond their anchor need an additional spatial broad phase.
 The current work fits static block models and does not add arbitrary entity
@@ -117,8 +156,9 @@ adapter. Each query reuses its VoxelShape; no import or sampling runs per tick.
 
 ## Verification Boundary
 
-Fitter tests validate selector precedence, face rasterization, solid fill,
-limits, node transforms, and the bundled knife. Lifecycle tests cover persisted
+Fitter tests validate selector precedence, face rasterization, filled sphere
+interiors, round stepped boundaries, independent mesh sizes, optional merging,
+limits, node transforms, and the bundled knife/spheres. Lifecycle tests cover persisted
 reuse, changed geometry at the next start, failed replacement fallback,
 JSON/KubeJS precedence, frozen live snapshots, and client cache ownership.
 Shape tests exercise entity movement through a gap and into a sampled post.
@@ -134,16 +174,20 @@ The server exits after acceptance; the Gradle task fails without a SUCCESS log.
 Adding -PwithKubeJS installs the bundled server script fixture for that run and
 cleans it up afterwards. It must register smoke:kubejs_knife successfully before
 the startup and reload assertions pass.
-Repeat with the same world to verify disk cache reuse (0 fitted, 1 cached), or
+Repeat with the same world to verify disk cache reuse (0 fitted, 2 cached;
+3 cached with the KubeJS fixture), or
 use :1.20.1-forge:runServer for Forge.
 
 For live snapshot synchronization, configure the disposable server's port, add
 -PserverMeshCollisionSmokeWaitForClient -PwithKubeJS to its run, and start a
 client using '-PclientServer=127.0.0.1:<port>' -PclientMeshCollisionSmoke
 -PclientUsername=CollisionSmoke. The client
-must receive both server profiles and build the fitted shape before it logs
+must receive all three server profiles and build the fitted shape before it logs
 SUCCESS and exits. Reconnect, world switching, and visual debug rendering are
-separate acceptance work. Dedicated-server contact/reload/cache acceptance has
-passed on Forge 1.20.1 and NeoForge 1.21.1. Live login on both loaders received
-the matching server snapshot. NeoForge also had Iris/Sodium loaded (no shader
-pack enabled); Forge's network run did not load Oculus.
+separate acceptance work. The current cube extension passed fitting, lifecycle,
+and shape tests on Forge 1.20.1 and NeoForge 1.21.1. Both dedicated-server
+acceptance runs also checked the solid sphere centers (including overhangs), knife
+contact, and reload immutability. Live login on both loaders had verified matching
+server snapshots before this extension; the extended wire format has codec tests.
+The earlier NeoForge run had Iris/Sodium loaded (no shader pack enabled);
+Forge's network run did not load Oculus.
