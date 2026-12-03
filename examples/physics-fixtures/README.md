@@ -4,7 +4,7 @@ Source: `physics-fixtures.blend`. Generated in Blender through its MCP service b
 `tools/generate_physics_fixtures.py`; `manifest.json` records metric dimensions and
 closed-solid checks. `preview.png` shows all five fixtures.
 
-Showcase blocks: `assimpshowcase:showcase_physics_wood_column`,
+Showcase blocks: `assimploader:showcase_physics_wood_column`,
 `showcase_physics_concrete_column`, `showcase_physics_steel_plate`,
 `showcase_physics_can`, and `showcase_physics_window` (same namespace).
 

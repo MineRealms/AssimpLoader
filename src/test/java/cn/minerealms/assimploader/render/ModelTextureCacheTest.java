@@ -37,6 +37,8 @@ class ModelTextureCacheTest {
         assertNull(ModelTextureCache.resolveResource(source, "../../../../secret.png"));
         assertNull(ModelTextureCache.resolveResource(source, "C:/private.png"));
         assertNull(ModelTextureCache.resolveResource(source, "*0"));
+        assertNull(ModelTextureCache.resolveResource(source, "Wood_Oak_n"));
+        assertNull(ModelTextureCache.resolveResource(source, "textures/Concrete_s.png"));
     }
 
     @Test

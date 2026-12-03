@@ -147,6 +147,8 @@ public final class ModelTextureCache {
         if (texturePath == null || texturePath.isBlank() || texturePath.startsWith("*")) return null;
         String path = texturePath.replace('\\', '/');
         if (path.startsWith("/") || path.matches("^[A-Za-z]:.*")) return null;
+        // Embedded image labels can contain capitals; optional pack siblings must use legal pack paths.
+        if (!path.matches("[a-z0-9_./:-]+")) return null;
         if (path.contains(":")) return ResourceLocation.tryParse(path);
         if (source == null) return ResourceLocation.tryParse(path);
         String parent = source.getPath().substring(0, source.getPath().lastIndexOf('/') + 1);
