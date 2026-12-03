@@ -1,0 +1,72 @@
+[
+  {
+    "name": "physics_wood_column",
+    "meshes": [
+      {
+        "name": "Wood_Column",
+        "volumeM3": 0.7698747815041151,
+        "vertices": 96
+      }
+    ]
+  },
+  {
+    "name": "physics_concrete_column",
+    "meshes": [
+      {
+        "name": "Concrete_Column",
+        "volumeM3": 0.44435999594211517,
+        "vertices": 8
+      }
+    ]
+  },
+  {
+    "name": "physics_steel_plate",
+    "meshes": [
+      {
+        "name": "Steel_Plate",
+        "volumeM3": 0.041599998164176935,
+        "vertices": 8
+      }
+    ]
+  },
+  {
+    "name": "physics_can",
+    "meshes": [
+      {
+        "name": "Aluminum_Can",
+        "volumeM3": 0.0009082018001607534,
+        "vertices": 192
+      }
+    ]
+  },
+  {
+    "name": "physics_window",
+    "meshes": [
+      {
+        "name": "Glass_Pane",
+        "volumeM3": 0.0184800002464652,
+        "vertices": 8
+      },
+      {
+        "name": "Steel_Frame_Left",
+        "volumeM3": 0.006509993869364185,
+        "vertices": 8
+      },
+      {
+        "name": "Steel_Frame_Right",
+        "volumeM3": 0.006509993869364185,
+        "vertices": 8
+      },
+      {
+        "name": "Steel_Frame_Top",
+        "volumeM3": 0.005207995095491351,
+        "vertices": 8
+      },
+      {
+        "name": "Steel_Frame_Base",
+        "volumeM3": 0.005207999945819376,
+        "vertices": 8
+      }
+    ]
+  }
+]

@@ -1,0 +1,5 @@
+{
+  "loader": "assimploader:assimp",
+  "model": "assimploader:models/showcase/physics_can.glb",
+  "mode": "static"
+}

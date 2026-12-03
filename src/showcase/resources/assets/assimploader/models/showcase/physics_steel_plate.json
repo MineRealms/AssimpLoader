@@ -1,0 +1,5 @@
+{
+  "loader": "assimploader:assimp",
+  "model": "assimploader:models/showcase/physics_steel_plate.glb",
+  "mode": "static"
+}

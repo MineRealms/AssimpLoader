@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "model": "assimpshowcase:assimp_collision_models/showcase/physics_window.glb",
+  "physicsMode": "MESH",
+  "cubeSize": 0.0625,
+  "maxBoxes": 4096,
+  "mergeBoxes": true,
+  "fill": "solid",
+  "materialRules": [
+    {
+      "mesh": "Glass*",
+      "surface": "phyworks:glass"
+    },
+    {
+      "mesh": "Steel*",
+      "surface": "phyworks:steel"
+    }
+  ]
+}

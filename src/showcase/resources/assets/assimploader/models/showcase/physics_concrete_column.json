@@ -1,0 +1,5 @@
+{
+  "loader": "assimploader:assimp",
+  "model": "assimploader:models/showcase/physics_concrete_column.glb",
+  "mode": "static"
+}

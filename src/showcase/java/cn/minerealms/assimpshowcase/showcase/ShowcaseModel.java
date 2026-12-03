@@ -13,6 +13,11 @@ public enum ShowcaseModel {
     PBR_PROBE("pbr_probe", "PBR materials", "Matte / polished / metal"),
     PORTAL_PBR("portal_pbr", "Sci-fi portal", "Metal / glass / normal maps"),
     ROCKET_ENGINE("rocket_engine", "Rocket engine", "PBR / volumetric exhaust"),
+    PHYSICS_WOOD_COLUMN("physics_wood_column", "Wood column", "Mesh perforation / support fracture"),
+    PHYSICS_CONCRETE_COLUMN("physics_concrete_column", "Concrete column", "Exit spall / fracture"),
+    PHYSICS_STEEL_PLATE("physics_steel_plate", "Steel plate", "Angle / penetration / ricochet"),
+    PHYSICS_CAN("physics_can", "Thin-wall can", "Closed hollow solid / aluminum"),
+    PHYSICS_WINDOW("physics_window", "Glass and steel window", "Independent material regions"),
     HIGHBONE_PROBE("highbone_probe", "256-bone probe", "Skinned animation / Morph");
 
     private final String modelName;
