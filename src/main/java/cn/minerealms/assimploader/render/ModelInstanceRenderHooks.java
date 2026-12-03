@@ -4,6 +4,7 @@ import cn.minerealms.assimploader.model.AssimpScene;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,6 +16,18 @@ public final class ModelInstanceRenderHooks {
         List<SceneTransforms.Instance> instances(Level level, BlockPos position, AssimpScene source);
     }
     private static final Map<ResourceLocation, Provider> PROVIDERS = new LinkedHashMap<>();
+    @FunctionalInterface public interface BoundsProvider {AABB bounds(Level level,BlockPos position,AABB original);}
+    private static final Map<ResourceLocation,BoundsProvider> BOUNDS=new LinkedHashMap<>();
+    public static void registerBounds(ResourceLocation id,BoundsProvider provider){
+        if(id==null||provider==null||BOUNDS.containsKey(id)||BOUNDS.size()>=16)throw new IllegalArgumentException("Invalid bounds provider");
+        BOUNDS.put(id,provider);
+    }
+    public static AABB bounds(Level level,BlockPos position,AABB original){
+        AABB result=original;var iterator=BOUNDS.entrySet().iterator();while(iterator.hasNext()){
+            var provider=iterator.next();try{AABB next=provider.getValue().bounds(level,position,result);if(next!=null)result=result.minmax(next);}
+            catch(RuntimeException|LinkageError failure){iterator.remove();cn.minerealms.assimploader.AssimpLoader.LOGGER.error("Disabled model bounds extension {}",provider.getKey(),failure);}
+        }return result;
+    }
 
     public static void register(ResourceLocation id, Provider provider) {
         if (id == null || provider == null || PROVIDERS.containsKey(id) || PROVIDERS.size() >= 16)

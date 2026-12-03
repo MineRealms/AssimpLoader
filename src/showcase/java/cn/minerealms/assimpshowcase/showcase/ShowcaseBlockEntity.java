@@ -130,10 +130,11 @@ public class ShowcaseBlockEntity extends BlockEntity implements cn.minerealms.as
     // 1.21 moved the render bounds from BlockEntity onto the renderer (see ShowcaseRenderer); the
     // accessor stays here because the renderer and the smoke tests both ask the entity for it.
     public AABB getRenderBoundingBox() {
-        return ModelVisibility.renderBounds(getModelBounds(), worldPosition,
+        AABB bounds=ModelVisibility.renderBounds(getModelBounds(), worldPosition,
                 AssimpLoaderConfig.getOrDefault(AssimpLoaderConfig.CLIENT.frustumCullingEnabled::get, true),
                 AssimpLoaderConfig.getOrDefault(AssimpLoaderConfig.CLIENT.alwaysRenderLargeModels::get, false),
                 AssimpLoaderConfig.getOrDefault(AssimpLoaderConfig.CLIENT.largeModelThreshold::get, 16.0));
+        return level!=null&&level.isClientSide?cn.minerealms.assimploader.render.ModelInstanceRenderHooks.bounds(level,worldPosition,bounds):bounds;
     }
 
     public AABB getModelBounds() {
