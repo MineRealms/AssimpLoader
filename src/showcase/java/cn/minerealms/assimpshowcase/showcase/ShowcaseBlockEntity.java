@@ -17,10 +17,12 @@ import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.resources.ResourceLocation;
 import cn.minerealms.assimpshowcase.rocket.common.RocketEngineState;
 import cn.minerealms.assimploader.util.ResourceLocations;
-public class ShowcaseBlockEntity extends BlockEntity {
+public class ShowcaseBlockEntity extends BlockEntity implements cn.minerealms.assimploader.collision.ModelInstanceIdentity {
     private transient cn.minerealms.assimploader.model.AssimpScene visualScene;
     private transient AABB visualBounds;
     private transient java.util.UUID meshCollisionToken;
+    private java.util.UUID modelInstanceId = java.util.UUID.randomUUID();
+    @Override public java.util.UUID modelInstanceId() { return modelInstanceId; }
     private boolean rocketBurning = true;
     private ResourceLocation exhaustProfile = ResourceLocations.of("assimploader", "kerolox");
     private double targetMassFlowKgS = -1;
@@ -39,7 +41,8 @@ public class ShowcaseBlockEntity extends BlockEntity {
         if (level instanceof net.minecraft.server.level.ServerLevel serverLevel && meshCollisionToken == null) {
             ResourceLocation profile = getModel().meshCollisionProfile();
             meshCollisionToken = cn.minerealms.assimploader.collision.MeshCollisionInstanceRegistry
-                    .register(serverLevel, worldPosition, profile);
+                    .register(serverLevel, worldPosition, profile, modelInstanceId);
+            setChanged();
         }
     }
 
@@ -80,6 +83,7 @@ public class ShowcaseBlockEntity extends BlockEntity {
     //? if forge {
     @Override protected void saveAdditional(CompoundTag tag) {
         super.saveAdditional(tag);
+        tag.putUUID("ModelInstanceId", modelInstanceId);
         tag.putBoolean("RocketBurning", rocketBurning);
         tag.putString("ExhaustProfile", exhaustProfile.toString());
         tag.putDouble("TargetMassFlowKgS", targetMassFlowKgS);
@@ -97,6 +101,7 @@ public class ShowcaseBlockEntity extends BlockEntity {
     // 1.21 routed block-entity persistence through HolderLookup.Provider and renamed `load`.
     @Override protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
+        tag.putUUID("ModelInstanceId", modelInstanceId);
         tag.putBoolean("RocketBurning", rocketBurning);
         tag.putString("ExhaustProfile", exhaustProfile.toString());
         tag.putDouble("TargetMassFlowKgS", targetMassFlowKgS);
@@ -111,6 +116,7 @@ public class ShowcaseBlockEntity extends BlockEntity {
     *///?}
 
     private void readSaved(CompoundTag tag) {
+        if (tag.hasUUID("ModelInstanceId")) modelInstanceId = tag.getUUID("ModelInstanceId");
         rocketBurning = !tag.contains("RocketBurning") || tag.getBoolean("RocketBurning");
         ResourceLocation parsed = ResourceLocation.tryParse(tag.getString("ExhaustProfile"));
         exhaustProfile = parsed == null ? ResourceLocations.of("assimploader", "kerolox") : parsed;

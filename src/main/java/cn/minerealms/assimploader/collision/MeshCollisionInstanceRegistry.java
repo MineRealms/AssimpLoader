@@ -12,7 +12,9 @@ import java.util.WeakHashMap;
 
 /** Loaded block instances for optional server-side physics bridges; no mesh work occurs here. */
 public final class MeshCollisionInstanceRegistry {
-    public record Instance(UUID token, BlockPos position, ResourceLocation profile) { }
+    public record Instance(UUID token, BlockPos position, ResourceLocation profile, UUID persistentId) {
+        public Instance(UUID token, BlockPos position, ResourceLocation profile) { this(token, position, profile, token); }
+    }
     public record Snapshot(long revision, List<Instance> instances) {
         public Snapshot { instances = List.copyOf(instances); }
     }
@@ -22,10 +24,15 @@ public final class MeshCollisionInstanceRegistry {
     private MeshCollisionInstanceRegistry() { }
 
     public static UUID register(ServerLevel level, BlockPos position, ResourceLocation profile) {
+        return register(level, position, profile, UUID.randomUUID());
+    }
+
+    public static UUID register(ServerLevel level, BlockPos position, ResourceLocation profile, UUID persistentId) {
         requireServerThread(level);
+        if (position == null || profile == null || persistentId == null) throw new IllegalArgumentException("Incomplete model instance identity");
         State state = LEVELS.computeIfAbsent(level, ignored -> new State());
         UUID token = UUID.randomUUID();
-        state.instances.put(position.asLong(), new Instance(token, position.immutable(), profile));
+        state.instances.put(position.asLong(), new Instance(token, position.immutable(), profile, persistentId));
         state.revision++;
         return token;
     }

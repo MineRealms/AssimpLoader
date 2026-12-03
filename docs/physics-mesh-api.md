@@ -19,6 +19,15 @@ a model destructible or change its player collision after a projectile impact.
 
 ## Client Instance Replacements
 
+`ModelInstanceIdentity` exposes the persistent UUID of a placed model.
+Showcase saves this UUID as `ModelInstanceId` in its ordinary block-entity NBT
+and includes it in the block-entity update tag. Register through the four-argument
+`MeshCollisionInstanceRegistry.register(level, position, profile, persistentId)`
+to associate an ephemeral registration token with that persistent identity.
+Chunk unloading preserves the UUID; a newly placed block creates another UUID.
+Physics extensions should key saved damage and client snapshots by this identity,
+position and source fingerprint, rather than by a transient native body handle.
+
 `AssimpMesh.fromOutwardTriangles` creates static generated meshes from model-local
 outward triangles and converts their winding to the existing rendering convention.
 `ModelInstanceRenderHooks.register` lets a client extension return cached replacement
