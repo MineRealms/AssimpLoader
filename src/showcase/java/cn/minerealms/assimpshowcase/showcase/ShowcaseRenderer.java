@@ -33,6 +33,13 @@ public class ShowcaseRenderer extends BaseAssimpRenderer implements BlockEntityR
         poses.pushPose();
         try {
             poses.translate(0.5, 0, 0.5);
+            var replacement = cn.minerealms.assimploader.render.ModelInstanceRenderHooks.instances(entity.getLevel(), entity.getBlockPos(), scene);
+            if (replacement != null) {
+                if (!OculusEntityBufferCache.renderBlockInstances(scene, replacement, poses, light, overlay)
+                        && !cn.minerealms.assimploader.rendering.CachedMeshRenderer.render(scene, replacement, poses, buffers, light, overlay))
+                    renderInstances(scene, replacement, poses, buffers, light, overlay);
+                return;
+            }
             if (state!=null ? !OculusEntityBufferCache.renderPosed(state,visual,poses,light,overlay,true)
                     : !OculusEntityBufferCache.render(scene, poses, light, overlay))
                 renderScene(scene, state, poses, buffers, light, overlay,partialTick);

@@ -86,6 +86,19 @@ public final class OculusEntityBufferCache {
         }
     }
 
+    public static boolean renderBlockInstances(AssimpScene scene, List<SceneTransforms.Instance> instances,
+                                               PoseStack poses, int light, int overlay) {
+        return render(scene, instances, poses, light, overlay, true);
+    }
+
+    /** Generated static meshes have no pose owners. Retire their shader-pack buffer at revision replacement. */
+    public static void invalidateStaticMesh(AssimpScene scene, AssimpMesh mesh) {
+        RenderSystem.assertOnRenderThread();
+        var entries = SCENES.get(scene);
+        if (entries != null) { var entry = entries.remove(mesh); if (entry != null) entry.close(); }
+        BufferUploader.invalidate();
+    }
+
     public static boolean renderPosed(AnimationState owner,PoseStack poses,int light,int overlay,boolean blockEntity) {
         return renderPosed(owner,owner==null?null:owner.getRenderPose(net.minecraft.client.Minecraft.getInstance().getFrameTime()),
                 poses,light,overlay,blockEntity);

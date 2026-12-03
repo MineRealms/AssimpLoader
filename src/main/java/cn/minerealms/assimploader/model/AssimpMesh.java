@@ -51,6 +51,43 @@ public class AssimpMesh {
     private final Map<String, Matrix4f> boneOffsets;
     private final SkinnedMeshProcessor.SkinnedMeshData skinnedData;
 
+    /** Generated model-local geometry uses outward winding; renderers retain their existing Assimp index convention. */
+    public static AssimpMesh fromOutwardTriangles(String name, int materialIndex, float[] positions, int[] triangles,
+                                                 float[] normals, float[] uv, float[] colors) {
+        return new AssimpMesh(name, materialIndex, positions, triangles, normals, uv, colors);
+    }
+
+    private AssimpMesh(String name, int materialIndex, float[] positions, int[] triangles,
+                       float[] normals, float[] uv, float[] colors) {
+        if (name == null || name.length() > 256 || materialIndex < 0 || positions == null || positions.length < 9
+                || positions.length % 3 != 0 || positions.length > 2_250_000 || triangles == null
+                || triangles.length < 3 || triangles.length % 3 != 0 || triangles.length > 750_000)
+            throw new IllegalArgumentException("Invalid generated mesh");
+        this.index = -1; this.name = name; this.materialIndex = materialIndex;
+        sourceCoordinateSystem = CoordinateSystemConverter.CoordinateSystem.MINECRAFT_LEFT_HANDED;
+        vertices = positions.clone(); indices = triangles.clone(); faceCount = indices.length / 3;
+        for (float value : vertices) if (!Float.isFinite(value) || Math.abs(value) > 8192)
+            throw new IllegalArgumentException("Invalid generated mesh coordinate");
+        for (int index : indices) if (index < 0 || index >= vertices.length / 3)
+            throw new IllegalArgumentException("Invalid generated mesh index");
+        for (int i = 0; i < indices.length; i += 3) {
+            int second = indices[i+1]; indices[i+1] = indices[i+2]; indices[i+2] = second;
+        }
+        this.normals = generatedAttribute(normals, vertices.length);
+        texCoords = generatedAttribute(uv, vertices.length / 3 * 2);
+        vertexColors = generatedAttribute(colors, vertices.length / 3 * 4);
+        tangents = null; bitangents = null; skinnedData = null;
+        boneOffsets = Map.of(); morphTargets = List.of(); morphTargetAliases = Map.of(); morphMethod = 0;
+    }
+
+    private static float[] generatedAttribute(float[] source, int expected) {
+        if (source == null || source.length == 0) return null;
+        if (source.length != expected) throw new IllegalArgumentException("Invalid generated attribute length");
+        float[] copy = source.clone();
+        for (float value : copy) if (!Float.isFinite(value)) throw new IllegalArgumentException("Nonfinite generated attribute");
+        return copy;
+    }
+
     public AssimpMesh(AIMesh aiMesh, int index, CoordinateSystemConverter.CoordinateSystem coordinateSystem) {
         this(aiMesh, index, coordinateSystem, false);
     }

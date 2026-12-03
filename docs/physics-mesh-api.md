@@ -17,5 +17,18 @@ damage topology, attribute transfer onto new interior faces, physics simulation,
 network replication and damage persistence. This API does not automatically make
 a model destructible or change its player collision after a projectile impact.
 
+## Client Instance Replacements
+
+`AssimpMesh.fromOutwardTriangles` creates static generated meshes from model-local
+outward triangles and converts their winding to the existing rendering convention.
+`ModelInstanceRenderHooks.register` lets a client extension return cached replacement
+`SceneTransforms.Instance` lists for a world position. Return null for no override.
+Showcase demonstrates using the hook with shader-pack VBOs, ordinary cached VBOs,
+and vanilla submission as fallback. The hook does not run a physics simulation.
+
+Retire generated buffers on replacement/unload through `CachedMeshRenderer.invalidateMesh`
+and `OculusEntityBufferCache.invalidateStaticMesh`. Invoke these on the render thread.
+Extensions own their snapshot memory, world lifecycle and server synchronization.
+
 Verification: both Stonecutter targets passed their test tasks, including export,
 optional attributes, invalid values and defensive-copy checks (2026-12-03).

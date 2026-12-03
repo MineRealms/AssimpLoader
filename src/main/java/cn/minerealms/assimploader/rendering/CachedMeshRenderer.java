@@ -90,6 +90,13 @@ public final class CachedMeshRenderer {
 
     private CachedMeshRenderer() {}
 
+    /** Release one retired generated revision without invalidating shared source assets. */
+    public static void invalidateMesh(AssimpMesh mesh) {
+        RenderSystem.assertOnRenderThread();
+        MeshBuffer buffer = BUFFERS.remove(mesh);
+        if (buffer != null) buffer.close();
+    }
+
     public static boolean render(AssimpScene scene, List<SceneTransforms.Instance> instances, PoseStack poses,
                                   MultiBufferSource buffers, int light, int overlay) {
         // Shader packs must retain control of their entity programs and pass outputs.
