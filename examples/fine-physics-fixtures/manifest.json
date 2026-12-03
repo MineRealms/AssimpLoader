@@ -1,0 +1,184 @@
+[
+  {
+    "name": "physics_fine_street_lamp",
+    "description": "3 m class hollow steel street lamp; 60 mm post, 2 mm wall",
+    "units": "meter",
+    "meshes": [
+      {
+        "name": "Steel_LampStructure",
+        "surface": "phyworks:steel",
+        "volumeM3": 0.0014589734970616441,
+        "referenceDensityKgM3": 7850,
+        "referenceMassKg": 11.452941951933907,
+        "boundsBlenderZUp": [
+          [
+            -0.05999999865889549,
+            -0.06750000268220901,
+            0.0
+          ],
+          [
+            0.5699999928474426,
+            0.06750000268220901,
+            2.9674999713897705
+          ]
+        ],
+        "vertices": 600
+      },
+      {
+        "name": "Glass_LampLens",
+        "surface": "phyworks:glass",
+        "volumeM3": 8.189404900182246e-05,
+        "referenceDensityKgM3": 2500,
+        "referenceMassKg": 0.20473512250455614,
+        "boundsBlenderZUp": [
+          [
+            0.28999999165534973,
+            -0.05249999836087227,
+            2.888000011444092
+          ],
+          [
+            0.5499999523162842,
+            0.05249999836087227,
+            2.8909997940063477
+          ]
+        ],
+        "vertices": 8
+      }
+    ]
+  },
+  {
+    "name": "physics_fine_drink_can",
+    "description": "66 mm diameter, 122 mm height, 0.11 mm body wall; closed empty can",
+    "units": "meter",
+    "meshes": [
+      {
+        "name": "Aluminum_DrinkCan",
+        "surface": "phyworks:aluminum",
+        "volumeM3": 5.16863151894837e-06,
+        "referenceDensityKgM3": 2700,
+        "referenceMassKg": 0.0139553051011606,
+        "boundsBlenderZUp": [
+          [
+            -0.032999999821186066,
+            -0.032999999821186066,
+            0.0
+          ],
+          [
+            0.032999999821186066,
+            0.032999999821186066,
+            0.12200000137090683
+          ]
+        ],
+        "vertices": 576
+      }
+    ]
+  },
+  {
+    "name": "physics_fine_pine_slat",
+    "description": "40 x 20 mm cross section, 1 m length; solid timber",
+    "units": "meter",
+    "meshes": [
+      {
+        "name": "Wood_PineSlat",
+        "surface": "phyworks:wood",
+        "volumeM3": 0.0007999999642372134,
+        "referenceDensityKgM3": 700,
+        "referenceMassKg": 0.5599999749660494,
+        "boundsBlenderZUp": [
+          [
+            -0.019999999552965164,
+            -0.009999999776482582,
+            0.0
+          ],
+          [
+            0.019999999552965164,
+            0.009999999776482582,
+            1.0
+          ]
+        ],
+        "vertices": 8
+      }
+    ]
+  },
+  {
+    "name": "physics_fine_glass_pane",
+    "description": "280 x 350 mm unsupported glass sheet, 3 mm thickness",
+    "units": "meter",
+    "meshes": [
+      {
+        "name": "Glass_ThinPane",
+        "surface": "phyworks:glass",
+        "volumeM3": 0.0002939999988004565,
+        "referenceDensityKgM3": 2500,
+        "referenceMassKg": 0.7349999970011413,
+        "boundsBlenderZUp": [
+          [
+            -0.14000000059604645,
+            -0.001500000013038516,
+            0.0
+          ],
+          [
+            0.14000000059604645,
+            0.001500000013038516,
+            0.3499999940395355
+          ]
+        ],
+        "vertices": 8
+      }
+    ]
+  },
+  {
+    "name": "physics_fine_steel_plate",
+    "description": "250 x 250 mm mild steel coupon, 1 mm thickness",
+    "units": "meter",
+    "meshes": [
+      {
+        "name": "Steel_ThinPlate",
+        "surface": "phyworks:steel",
+        "volumeM3": 6.25000029685907e-05,
+        "referenceDensityKgM3": 7850,
+        "referenceMassKg": 0.49062502330343705,
+        "boundsBlenderZUp": [
+          [
+            -0.125,
+            -0.0005000000237487257,
+            0.0
+          ],
+          [
+            0.125,
+            0.0005000000237487257,
+            0.25
+          ]
+        ],
+        "vertices": 8
+      }
+    ]
+  },
+  {
+    "name": "physics_fine_glass_bottle",
+    "description": "55 mm diameter, 190 mm height, 2 mm glass wall with open neck",
+    "units": "meter",
+    "meshes": [
+      {
+        "name": "Glass_SmallBottle",
+        "surface": "phyworks:glass",
+        "volumeM3": 6.205110689472219e-05,
+        "referenceDensityKgM3": 2500,
+        "referenceMassKg": 0.1551277672368055,
+        "boundsBlenderZUp": [
+          [
+            -0.027499999850988388,
+            -0.027499999850988388,
+            0.0
+          ],
+          [
+            0.027499999850988388,
+            0.027499999850988388,
+            0.1899999976158142
+          ]
+        ],
+        "vertices": 672
+      }
+    ]
+  }
+]

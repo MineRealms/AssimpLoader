@@ -31,7 +31,7 @@ class ShowcaseAssetsTest {
             JsonObject geometry = json("models/showcase/" + model.modelName() + ".json");
             assertEquals("assimploader:assimp", geometry.get("loader").getAsString());
             assertEquals(model==ShowcaseModel.HIGHBONE_PROBE?"assimploader:models/validation/highbone_probe.glb":
-                    "assimploader:models/showcase/" + model.modelName() + ".fbx", geometry.get("model").getAsString());
+                    "assimploader:models/showcase/" + model.modelName() + (model.modelName().startsWith("physics_")?".glb":".fbx"), geometry.get("model").getAsString());
             assertEquals(model.modelName().startsWith("ciws") || model==ShowcaseModel.HIGHBONE_PROBE ? "dynamic" : "static", geometry.get("mode").getAsString());
         }
     }
@@ -51,7 +51,9 @@ class ShowcaseAssetsTest {
                 assertNotNull(scene, model.modelName());
                 assertFalse(scene.getMeshes().isEmpty(), model.modelName());
                 assertEquals(model.modelName().endsWith("textured") || model == ShowcaseModel.PBR_PROBE
-                                || model == ShowcaseModel.PORTAL_PBR || model==ShowcaseModel.HIGHBONE_PROBE,
+                                || model == ShowcaseModel.PORTAL_PBR || model==ShowcaseModel.HIGHBONE_PROBE
+                                || model==ShowcaseModel.PHYSICS_WOOD_COLUMN || model==ShowcaseModel.PHYSICS_CONCRETE_COLUMN
+                                || model.modelName().startsWith("physics_fine_"),
                         scene.hasEmbeddedTextures(), model.modelName());
                 if (scene.hasEmbeddedTextures()) {
                     for (var mesh : scene.getMeshes()) {

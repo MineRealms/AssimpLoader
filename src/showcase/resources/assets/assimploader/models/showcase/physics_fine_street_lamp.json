@@ -1,0 +1,5 @@
+{
+  "loader": "assimploader:assimp",
+  "model": "assimploader:models/showcase/physics_fine_street_lamp.glb",
+  "mode": "static"
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "model": "assimpshowcase:assimp_collision_models/showcase/physics_fine_glass_bottle.glb",
+  "physicsMode": "MESH",
+  "cubeSize": 0.015625,
+  "maxBoxes": 4096,
+  "mergeBoxes": true,
+  "fill": "solid",
+  "materialRules": [
+    {
+      "mesh": "Glass_SmallBottle",
+      "surface": "phyworks:glass"
+    }
+  ]
+}

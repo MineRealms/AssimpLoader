@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "model": "assimpshowcase:assimp_collision_models/showcase/physics_fine_pine_slat.glb",
+  "physicsMode": "MESH",
+  "cubeSize": 0.015625,
+  "maxBoxes": 4096,
+  "mergeBoxes": true,
+  "fill": "solid",
+  "materialRules": [
+    {
+      "mesh": "Wood_PineSlat",
+      "surface": "phyworks:wood"
+    }
+  ]
+}

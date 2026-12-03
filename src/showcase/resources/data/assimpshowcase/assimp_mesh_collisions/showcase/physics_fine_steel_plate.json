@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "model": "assimpshowcase:assimp_collision_models/showcase/physics_fine_steel_plate.glb",
+  "physicsMode": "MESH",
+  "cubeSize": 0.015625,
+  "maxBoxes": 4096,
+  "mergeBoxes": true,
+  "fill": "solid",
+  "materialRules": [
+    {
+      "mesh": "Steel_ThinPlate",
+      "surface": "phyworks:steel"
+    }
+  ]
+}

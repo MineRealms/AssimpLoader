@@ -18,6 +18,12 @@ public enum ShowcaseModel {
     PHYSICS_STEEL_PLATE("physics_steel_plate", "Steel plate", "Angle / penetration / ricochet"),
     PHYSICS_CAN("physics_can", "Thin-wall can", "Closed hollow solid / aluminum"),
     PHYSICS_WINDOW("physics_window", "Glass and steel window", "Independent material regions"),
+    PHYSICS_FINE_STREET_LAMP("physics_fine_street_lamp", "Street lamp", "60 mm hollow post / glass lens"),
+    PHYSICS_FINE_DRINK_CAN("physics_fine_drink_can", "Drink can", "66 mm / 0.11 mm aluminum wall"),
+    PHYSICS_FINE_PINE_SLAT("physics_fine_pine_slat", "Pine slat", "40 x 20 mm / 1 m timber"),
+    PHYSICS_FINE_GLASS_PANE("physics_fine_glass_pane", "Thin glass pane", "280 x 350 mm / 3 mm glass"),
+    PHYSICS_FINE_STEEL_PLATE("physics_fine_steel_plate", "Steel coupon", "250 x 250 mm / 1 mm steel"),
+    PHYSICS_FINE_GLASS_BOTTLE("physics_fine_glass_bottle", "Small glass bottle", "55 mm / 2 mm hollow glass"),
     HIGHBONE_PROBE("highbone_probe", "256-bone probe", "Skinned animation / Morph");
 
     private final String modelName;

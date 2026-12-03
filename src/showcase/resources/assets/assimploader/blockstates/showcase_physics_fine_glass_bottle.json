@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "assimploader:showcase/physics_fine_glass_bottle"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "model": "assimpshowcase:assimp_collision_models/showcase/physics_fine_street_lamp.glb",
+  "physicsMode": "MESH",
+  "cubeSize": 0.03125,
+  "maxBoxes": 4096,
+  "mergeBoxes": true,
+  "fill": "solid",
+  "materialRules": [
+    {
+      "mesh": "Steel_LampStructure",
+      "surface": "phyworks:steel"
+    },
+    {
+      "mesh": "Glass_LampLens",
+      "surface": "phyworks:glass"
+    }
+  ]
+}
