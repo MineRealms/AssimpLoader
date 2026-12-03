@@ -38,7 +38,8 @@ public class ShowcaseBlockEntity extends BlockEntity implements cn.minerealms.as
     @Override
     public void onLoad() {
         super.onLoad();
-        if (level instanceof net.minecraft.server.level.ServerLevel serverLevel && meshCollisionToken == null) {
+        if (level instanceof net.minecraft.server.level.ServerLevel serverLevel && meshCollisionToken == null
+                && !isRemoved() && serverLevel.getBlockEntity(worldPosition) == this) {
             ResourceLocation profile = getModel().meshCollisionProfile();
             meshCollisionToken = cn.minerealms.assimploader.collision.MeshCollisionInstanceRegistry
                     .register(serverLevel, worldPosition, profile, modelInstanceId);
