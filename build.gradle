@@ -909,12 +909,16 @@ stonecutter.tasks.configureSource(sourceSets.integrationTest)
 
 // ---------------------------------------------------------------- shared by both nodes
 
-// Dedicated servers do not ship LWJGL Core, which Assimp requires even without rendering.
+// Dedicated servers do not ship LWJGL Core. Clients already expose its named module;
+// embedding a second copy fails Forge's module resolution before mods initialize.
+// Use -PbundleLwjglCore=false for a client distribution; the default keeps server packaging.
 dependencies {
-    jarJar(api("org.lwjgl:lwjgl:${lwjgl_version}") { transitive = false }) {
-        version {
-            strictly lwjgl_version_range
-            prefer lwjgl_version
+    if (providers.gradleProperty('bundleLwjglCore').map { it.toBoolean() }.getOrElse(true)) {
+        jarJar(api("org.lwjgl:lwjgl:${lwjgl_version}") { transitive = false }) {
+            version {
+                strictly lwjgl_version_range
+                prefer lwjgl_version
+            }
         }
     }
     additionalRuntimeClasspath("org.lwjgl:lwjgl:${lwjgl_version}") { transitive = false }
