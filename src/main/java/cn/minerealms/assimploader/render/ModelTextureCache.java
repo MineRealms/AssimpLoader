@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -35,6 +36,8 @@ public final class ModelTextureCache {
     private static final TextureImageCache<ImageKey> IMAGES = new TextureImageCache<>();
     private static long residentBytes;
     private static final AtomicInteger WORKER_ID = new AtomicInteger();
+    // Count completed preparations until their render callback uploads or retires them.
+    private static final Semaphore PREPARATIONS = new Semaphore(2);
     private static final ThreadPoolExecutor WORKERS = new ThreadPoolExecutor(1, 2, 30, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(64), task -> {
                 Thread worker = new Thread(task, "AssimpLoader-textures-" + WORKER_ID.incrementAndGet());
@@ -335,18 +338,20 @@ public final class ModelTextureCache {
 
         private void schedule() {
             if (pending != null || complete || failed || closed) return;
+            if (!PREPARATIONS.tryAcquire()) return;
             try {
                 reserve(this, 12L * owner.dimension * owner.dimension);
                 pending = CompletableFuture.supplyAsync(() -> closed || owner.closed ? null : owner.prepare(material, path, source), WORKERS);
                 pending.whenComplete((prepared, error) -> RenderSystem.recordRenderCall(() -> {
-                    pending = null;
-                    if (closed || owner.closed) return;
-                    if (error != null) {
-                        failed = true;
-                        AssimpLoader.LOGGER.warn("Could not prepare model material {}", path, error);
-                        return;
-                    }
                     try {
+                        pending = null;
+                        if (closed || owner.closed) return;
+                        if (error != null) {
+                            failed = true;
+                            reserve(this, 4);
+                            AssimpLoader.LOGGER.warn("Could not prepare model material {}", path, error);
+                            return;
+                        }
                         OculusPBRSupport.invalidateTexture(texture);
                         texture.publish(prepared.albedo(), prepared.maps());
                         this.prepared=prepared;
@@ -361,12 +366,20 @@ public final class ModelTextureCache {
                                 residentBytes / 1024 / 1024, IMAGES.bytes() / 1024 / 1024);
                     } catch (RuntimeException | LinkageError exception) {
                         failed = true;
+                        reserve(this, 4);
                         AssimpLoader.LOGGER.warn("Could not upload model material {}", path, exception);
+                    } finally {
+                        PREPARATIONS.release();
                     }
                 }));
             } catch (RejectedExecutionException busy) {
                 // Queue capacity is bounded; retry scheduling on a later frame without doing work on the render thread.
                 pending = null;
+                reserve(this, 4);
+                PREPARATIONS.release();
+            } catch (RuntimeException | Error failure) {
+                PREPARATIONS.release();
+                throw failure;
             }
         }
 
